@@ -1,0 +1,4577 @@
+openapi: "3.1.0"
+info:
+  title: "Kushal shared API"
+  version: "1.0.0"
+  description: |-
+    Care without distance. Well-being across generations.
+
+    DESIGN-TIME CONTRACT ONLY. No implementation, tests of a running service or deployment implied. x-implementation-status is planned on every operation. x-kushal-priority orders first_demo (17), p0_support (9), management (10). Deferred outside active paths: GET /families/{family_id}/export and POST /families/{family_id}/deletion-requests.
+
+    Approved B01–B07 refinements to roadmap sections 3–10: P0 uses two pre-provisioned fictional accounts, deferring public registration, onboarding and email invites. Unconfirmed replaces missed. Count actionable open alerts instead of unread flags. Manual client input only. Simulation is backend-only, provider and sensor ingestion trusted only; IoT deferred. Examples are fictional alternative snapshots. Manual logging and simulation illustrate separate input routes.
+
+    Non-clinical family coordination only. Missing information never proves inactivity. No diagnosis, medication changes, dose advice, emergency dispatch or safety guarantees. Medication reminders record self-reports only. Direct urgent concerns to human or emergency assistance without waiting for Kushal.
+
+    Authorization: bearer security documents authentication only. Backend validates signature, issuer, client, expiry, token use and scopes. Deny by default. Require active membership, family ownership of every nested resource, role eligibility, explicit action grants, profile scope and applicable consent or guardian authority on each request. Filter collections, counts, histories and references before pagination. Admin is not unrestricted care access. Self requires verified linked_user_id. Enforce revocation immediately, including on retries. Management of consent is separately authorized. Never accept client authority, actor, server metadata or ownership. Audit changes without sensitive contents.
+
+    Consent and grants (C02). Omitted PATCH fields retain prior values. Only verified
+    linked self or a preconfigured authorized guardian may inspect or change sharing
+    limits on the selected profile. A submitted sharing_limits array replaces the
+    complete collection. An empty permissions array denies that target all ordinary
+    care access. Even an empty replacement or omission of an existing target within
+    the replacement must not lift a restriction. Compare old and proposed effective
+    access and reject the whole update on implicit expansion. Preserve withheld
+    rights across grant changes, consent renewal and membership reactivation.
+    Regrant requires affirmative verified self or guardian consent AND authorized
+    administrative grant management. Neither alone can restore access.
+    Reject duplicate profile IDs per grant collection and duplicate subjects per
+    sharing collection (422). Reject cross-family targets without revealing them
+    (404). Recheck each target and authority at write time. Apply revocation to all
+    subsequent protected reads, writes and replays immediately. Only separately
+    verified consent management may continue without ordinary profile access.
+
+    Explicit restoration (R02). Ordinary grant edits and sharing replacements
+    cannot restore withheld rights. Renewing profile consent restores no
+    historical grant. Keep revoked to pending to granted separate from restoring
+    individual permissions. Use the following exclusive PATCH alternatives.
+
+    1. On the profile, verified linked self or a preconfigured authorized
+       guardian with current management authority may approve an exact nonempty
+       set of withheld permissions for one active family membership under granted
+       consent. Derive the approver and all metadata on the server. Atomically
+       replace any pending approval for this family, profile and target with a
+       new UUID. Neither issuance nor withdrawal changes grants, limits or care
+       access. An authorized manager can withdraw only the specified pending ID
+       on this profile, never a newer replacement.
+    2. Bind the ID privately to family, profile, target subject and membership
+       generation, exact permissions, verified approver, relevant consent, role,
+       delegation, sharing and grant state and versions, and any demo session
+       and revision. Expire by server time at most 24 hours after issue or at
+       demo expiry, whichever is earlier. Keep only one pending approval per
+       family/profile/target. Atomically invalidate on relevant state changes,
+       including consent revocation, changed restrictions, grants or role, loss
+       of approving authority, membership revocation or recreation, demo reset
+       or expiry. Unrelated changes do not invalidate it.
+    3. On the target membership, a distinct authenticated authorized admin must
+       apply that specific ID. Check current authentication, active memberships,
+       grant authority, verified approving authority, family/profile/target
+       binding, current granted consent, target eligibility and delegation,
+       resource scope, restrictions, versions, expiry, demo context and revision
+       again at commit. Require a matching pending ID. Never apply a consumed,
+       replaced, withdrawn, expired, invalidated or stale approval. Without both
+       eligible accounts restoration is unavailable. Demo participation gives
+       neither account administrative authority.
+    4. Atomically update exactly the approved explicit grants and corresponding
+       sharing limits and consume the approval. Preserve every unrelated grant
+       and restriction. Lift only the approved withholding, never an independent
+       access constraint. Reject the whole set if any permission is ineligible
+       or a requested dependent action would lack its effective read prerequisite.
+       No partial changes or partial consumption. Audit outcomes without care
+       content. Enforce these conditions and invalidation in backend transactions
+       or conditional writes, independently of UI controls and schema validation.
+
+    Check authentication (401 AUTHENTICATION_REQUIRED) and current authority
+    before revealing state. Use 403 PERMISSION_DENIED for missing authority,
+    same-account application or prohibited expansion. Use 404 RESOURCE_NOT_FOUND
+    uniformly for unknown, concealed or cross-family targets or inaccessible IDs.
+    For authorized managers only, return 409 CONFLICT for a known unusable approval,
+    changed relevant state, inapplicable set or lost application race. After
+    cleanup an absent ID returns the same 404. Invalid identifiers, empty or
+    duplicate permissions, unknown permissions and mixed request alternatives
+    give 422 VALIDATION_ERROR. Preserve normal demo header, expiry and stale
+    revision errors. After uncertain PATCH outcomes refresh authorized grants
+    and pending approvals. Require fresh intent. Never retry blindly.
+
+    Pending restoration metadata is management-only. Include pending_restorations
+    (empty array if none) only in getProfile for a verified sharing manager and
+    listMemberships for an authorized grant administrator within the displayed
+    target scope. Otherwise omit it. Exclude from profile lists, creation results,
+    /me, ordinary membership objects, unauthorized errors, derived information
+    and shared caches. Do not reveal approvers, private limits or care content
+    through administrator discovery. Clear management data on context changes.
+
+    Role eligibility (C03). These mandatory backend rules apply to every protected
+    operation together with its description. Account and session discovery is scoped
+    to the authenticated caller. Creation checks entitlement before a scope exists.
+    For family resources verify active membership and the full family/profile chain.
+    Effective permissions are the intersection of role eligibility, explicit grants,
+    current consent, sharing limits, assignment and other resource restrictions.
+    Check the same policy for individual results, lists, actions and derived data.
+    The matrix is a ceiling, never a grant. G requires an explicit grant; O also
+    requires guardian scope (parent) or verified own scope (self); D also requires
+    specific delegation. A dash denies even with a grant. All require consent for care.
+    The team reconfirmed all 95 cells prospectively in D.6.1 (R05). This does
+    not establish historical equivalence to unavailable records. Restoration
+    and response checks never expand role eligibility.
+
+    | Permission | admin | parent | self | caregiver | remote_member |
+    |---|---|---|---|---|---|
+    | profile.read | G | O | O | G | G |
+    | profile.update | D | O | O | - | - |
+    | routine.read | G | O | O | G | G |
+    | routine.manage | - | O | O | D | - |
+    | task.read | G | O | O | G | G |
+    | task.complete | - | O | O | G | - |
+    | task.skip | - | O | O | G | - |
+    | observation.read | G | O | O | G | G |
+    | observation.create | - | O | O | G | - |
+    | environment.read | G | O | O | G | G |
+    | environment.create | - | O | O | G | - |
+    | insight.read | G | O | O | G | G |
+    | timeline.read | G | O | O | G | G |
+    | alert.read | G | O | O | G | G |
+    | alert.acknowledge | - | O | O | G | G |
+    | alert.assign | - | O | O | G | G |
+    | alert.resolve | - | O | O | G | G |
+    | alert.dismiss | - | O | O | G | G |
+    | assistant.use | G | O | O | G | G |
+
+    One role per member per family. Only authorized admins manage memberships.
+    No self-promotion, delegation beyond authority, ownership transfer through
+    membership changes or removal/demotion of the last authorized administrator.
+    Protect ownership without adding recovery flows. Administration cannot override
+    personal consent or confer care access. Trusted backend provisioning controls
+    the fictional family's initial grants. Neither Rahul (remote_member, demo owner)
+    nor Meera (caregiver) becomes admin by participation or ownership. Only the
+    assigned authorized actor may resolve an alert. No default remote resolution
+    or dismissal grant.
+
+    Use equivalent signed local identities with FastAPI and SQLite, disabled in AWS. Same contract and checks on Cognito, API Gateway, Lambda and DynamoDB. HTTPS in cloud, explicit allowed origins, rate limits, least privilege, redacted logs. GET has no side effects. Opaque cursor pagination defaults to 20, max 100. Stable ID tie-breaker; chronological records newest first. Dates use profile timezone; store UTC. Preserve historical records through timezone and routine changes.
+
+    Derived information (C09). Authorize before disclosure to the browser or
+    Bedrock. Restrict original observations, tasks, IDs, histories and references
+    to currently visible records. Recompute explanations, timeline and dashboard
+    summaries, historical insights, assistant context, answers and references from
+    permitted inputs only. Otherwise omit restricted content, including indirect
+    hints in text. Omit timeline events exposing hidden activity. Drop reasons
+    without visible support and alerts with no remaining authorized reason.
+    Conceal inaccessible details (404). Filter before pagination and aggregation.
+    Count only visible open alerts with a currently permitted next action in the
+    selected family/profile, independent of pagination and status filter.
+    Client hiding is not enforcement. On sign-out, family switch, revocation or
+    demo revision change invalidate protected caches and discard outdated results.
+    Cache invalidation cannot recall information already disclosed.
+
+    Protected mutations (R03). Before changing state, verify action authority
+    and effective read access for the entire authorized result, including
+    required summaries, evidence and history after privacy filtering. Recheck
+    atomically at commit. Deny with 403 PERMISSION_DENIED or conceal with
+    404 RESOURCE_NOT_FOUND before writing if a safe canonical response is
+    impossible. Never add permissions implicitly. Family and membership writes
+    return only authorized management data. Empty 204 operations retain their
+    own authority, including consent revocation without ordinary care access,
+    safe removal and routine deactivation without a routine response.
+    Apply the same read and action prerequisites to can_complete, can_skip,
+    alert action eligibility and actionable_count. On consent, sharing or grant
+    changes recompute effective permissions and capabilities, invalidate
+    protected caches and discard stale responses. A still-authorized stored
+    action may become usable when its read prerequisite returns. A separately
+    withdrawn action requires its own explicit restoration, even after read
+    access or profile-wide consent returns.
+
+    Trusted EventBridge job only: generate due occurrences in profile time, move pending to unconfirmed after grace. Only pending or unconfirmed tasks can complete or skip, including late actions. Completed and skipped are terminal. Use conditional expected_version checks and increment versions. Derive actor and timestamps on server. Group flags by household, profile and window with deterministic evidence and private deduplication. Persist grouped alert and timeline consistently. Acknowledgement never resolves.
+
+    K02 supersession. At the server-accepted routine edit or deactivation instant,
+    reconcile only pending occurrences strictly later than that UTC cutoff. Preserve
+    already-due tasks (including equality), completed, skipped and unconfirmed history.
+    Internally supersede obsolete future occurrences without deleting them, recording
+    a user action or adding a public status. Exclude superseded occurrences from active
+    lists and actions. Preserve equivalent occurrences without duplicates. For edits
+    generate only necessary future replacements in profile IANA time, storing UTC.
+    Deactivation stops future generation. Scope to the routine, family, profile and
+    active demo revision. Serialize the change and reconciliation atomically with
+    scheduling and task writes via SQLite transactions or conditional transactional
+    DynamoDB writes. Recheck state and revision at commit. If completion wins, keep
+    it. If supersession wins, refuse the obsolete action. Never duplicate history.
+
+    K02 conflict order. Check current access, consent, expiry and demo context first.
+    Conceal inaccessible records without leaking history, actors or existence. Preserve
+    C07 replay before testing new mutations, including authorized completion replay
+    after routine edits. For new actions enforce current demo revision first (409
+    STALE_DEMO_REVISION). For superseded tasks return 409 TASK_SUPERSEDED. For active
+    resources distinguish outdated expected_version (409 STALE_VERSION) from disallowed
+    task or alert lifecycle actions at current version (409 INVALID_TRANSITION).
+    Refresh the authorized view before any new action. Never retarget an old request.
+
+    K02 identity policy. Server-only flags accompany the corresponding identities:
+    assignee_redacted for assigned_user_id, completion_actor_redacted for completed_by,
+    actor_redacted for actor_id. Visible means Subject and false. Restricted means
+    null and true. Absent means null and false only where allowed (including the
+    scheduler without a human). Never change stored identities. Derive current
+    visibility from authorization and consent before disclosure, including C07 replay.
+    If even existence is private, omit or deny under C09, never signal it with a flag.
+    Do not expose hidden actors through notes or evidence. If a required history or
+    summary cannot be shown safely, withhold the enclosing record. Keep chronological
+    history consistent with actual states, actor IDs, timestamps and current assignment.
+    Check these relationships on the server, including redacted identities.
+
+    For a resolved alert the server must verify that the stored assignee,
+    assignment target and resolver are the same subject. Use one current
+    visibility decision for that person across all three fields and verify
+    visible IDs match. Authorize unrelated actors independently. Preserve
+    original identities privately and suppress indirect disclosures in derived
+    content, including the timeline. Dismissal need not be by the assignee.
+
+    Idempotency and concurrency (C07). Only createObservation, completeTask,
+    createDemoSession, simulateScenario and resetDemoSession require Idempotency-Key.
+    Retain decisions for at least 24 hours. Retention never extends authorization.
+
+    1. Authenticate.
+    2. Verify current authority, consent, entitlement, expiry and applicable context.
+       Recheck eligibility to see the original result, independently of whether
+       the lifecycle still permits a new action.
+       Require current action authority and corresponding effective response
+       reads (including task.read or observation.read) before protected replay.
+       Deny or conceal if the saved result is no longer safe. Do not require
+       a previously completed task to remain actionable.
+    3. Look up the key scoped by actor, operation, target, family or session as
+       applicable and original demo revision. Use authenticated creator scope
+       before session creation. Compare the same request payload including any
+       expected version or revision within that scope.
+    4. Replay the original status and saved body for identical authorized requests
+       even after resource version advance. Never replay across invalidated demo
+       revisions, including stale creation results. Reject stale context with
+       409 STALE_DEMO_REVISION. Never reveal a result no longer safe to disclose:
+       use current denial or concealment (403/404). For identical requests still
+       processing in valid context return retryable 409 IDEMPOTENCY_IN_PROGRESS.
+       Retry after a delay with unchanged input and key. Never execute twice.
+    5. Reject different payloads under the same scoped key (409 IDEMPOTENCY_CONFLICT).
+    6. For new mutations check current revision, lifecycle and resource version
+       (409 STALE_VERSION for obsolete expected_version). Refresh before a new action.
+    7. Atomically persist the mutation and idempotency outcome with conditional
+       authorization, revision and version checks. SQLite transactions and DynamoDB
+       conditional or transactional writes must produce equivalent observable results.
+
+    Successful reset exception: look up the owner’s identical reset by original
+    expected_revision and key even after reset advances the revision. Only replay
+    that saved success if the active authorized session is still at the resulting
+    revision and disclosure remains allowed. Never reset twice, restore prior data,
+    replay after another reset or relax any authorization or expiry check.
+
+    Demo isolation (C01). On every demo-linked request authenticate and check current
+    authorization, entitlement, participants and expiry before returning any record.
+    Lifetime is fixed at 24 hours from creation. Reject at expiry even before cleanup.
+    Simulation, retry and reset never extend it. The server determines demo scope.
+    Read only the current revision, including for lists, cursors, summaries and references.
+    Ordinary writes use X-Demo-Revision. Simulation and reset use required body
+    expected_revision instead. Creation of the session has no previous revision.
+    At commit atomically compare the supplied revision with the active session and
+    check that all targets belong to that family and revision. Include creates and
+    their derived writes. A concurrent reset must either follow the complete write
+    or prevent it. Never apply an older action to new data. Reject stale requests
+    with 409 STALE_DEMO_REVISION except for the successful reset replay defined in C07.
+    Discard late responses from older revisions. Refresh /me on conflict, then
+    require fresh user intent. Never silently resubmit against a newer revision.
+    Reset affects only the owner's selected demo, never unrelated families.
+
+    Successful writes return canonical resources or 204 with no body. Application errors use ErrorResponse. Gateway and network failures can lack JSON or use another shape; handle by status or transport failure with a safe message. Never expose secrets or raw infrastructure errors. Never reveal restricted identifiers, family membership, consent state, records or hidden evidence through messages, request IDs or details. ErrorCode.x-kushal-status-codes maps approved application codes exclusively to their HTTP status. Only use a code on operations with the corresponding precondition.
+
+    Contract checks and runtime verification (C18)
+
+    JSON Schema checks declared types, required fields, enums, references in the schema, conditional combinations and numeric bounds. Validate supported formats explicitly. A valid payload alone cannot establish ownership, provenance or business truth.
+
+    Backend enforcement: validate Cognito access tokens and subject identity. Apply active membership, role eligibility, explicit grants, family/profile isolation, consent and sharing limits before returning any information. Preserve historical identity privacy and filter derived evidence before disclosure. Recheck even on idempotent replay. Test transaction atomicity under concurrent mutations, expiry and reset races in SQLite and DynamoDB. Test EventBridge scheduling, timezone cutoffs, future reconciliation, trusted environmental ingestion and historical comparison calculations.
+
+    Verify cursor binding and stable page order, timeline reference ownership, current demo revision and caller-specific capabilities. Test Bedrock and fallback against unauthorized context, refusal bypass, missing data and urgent requests. No real records in demonstrations.
+
+    Before release compare FastAPI and Pydantic output with this contract and test TypeScript generation for unions, nulls and conditional states. Exercise two authenticated browser sessions on laptop and phone, protected-cache invalidation, offline retries and API Gateway failures. Never assume an application envelope for network failures, non-JSON or unknown infrastructure errors. Show safe generic recovery without raw infrastructure details. These runtime and integration checks are future work.
+
+    API origin (C19). VITE_API_BASE_URL is the configured backend origin plus any deployment stage prefix, excluding /api/v1. Strip trailing slashes and append /api/v1 exactly once without discarding the stage. VITE_API_BASE_URL=http://localhost:8000 gives http://localhost:8000/api/v1. Keep all VITE-prefixed settings free of secrets. Allow only explicitly approved frontend origins for CORS. Disable mocks on deployed AWS environments.
+servers:
+  -
+    url: "/api/v1"
+    description: "Relative API root on the configured backend origin. No cloud URL provisioned."
+security:
+  -
+    BearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: "getHealth"
+      tags: ["Account"]
+      summary: "Get health"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Public minimal readiness only. No records or diagnostics."
+      security: []
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Health"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /me:
+    get:
+      operationId: "getCurrentAccount"
+      tags: ["Account"]
+      summary: "Get current account"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Authenticated subject only. Return authorized memberships and current demo summary to both participants. active_demo is null without an active authorized session. Refresh caller-specific capabilities on context changes. Rahul and Meera discover the same authorized active session ID and current revision with independent capabilities. Never expose expired or unauthorized sessions or pending restoration metadata."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Me"}
+              examples:
+                rahul:
+                  value:
+                    user:
+                      user_id: "fictional-rahul"
+                      display_name: "Rahul"
+                      preferred_language: "en"
+                      created_at: "2026-12-18T12:00:00Z"
+                    memberships:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        user_id: "fictional-rahul"
+                        role: "remote_member"
+                        active: true
+                        joined_at: "2026-12-18T12:00:00Z"
+                        profile_grants:
+                          -
+                            profile_id: "10000000-0000-4000-8000-000000000002"
+                            permissions:
+                              - "profile.read"
+                              - "observation.read"
+                              - "task.read"
+                              - "environment.read"
+                              - "timeline.read"
+                              - "insight.read"
+                              - "alert.read"
+                              - "alert.acknowledge"
+                              - "alert.assign"
+                              - "assistant.use"
+                          -
+                            profile_id: "10000000-0000-4000-8000-000000000012"
+                            permissions:
+                              - "profile.read"
+                              - "observation.read"
+                              - "task.read"
+                              - "environment.read"
+                              - "timeline.read"
+                              - "insight.read"
+                              - "alert.read"
+                              - "alert.acknowledge"
+                              - "alert.assign"
+                              - "assistant.use"
+                    active_demo:
+                      family_id: "10000000-0000-4000-8000-000000000001"
+                      session_id: "10000000-0000-4000-8000-000000000003"
+                      owner_user_id: "fictional-rahul"
+                      expires_at: "2026-12-19T12:00:00Z"
+                      revision: 1
+                      can_simulate: true
+                      can_reset: true
+                meera:
+                  value:
+                    user:
+                      user_id: "fictional-meera"
+                      display_name: "Meera"
+                      preferred_language: "en"
+                      created_at: "2026-12-18T12:00:00Z"
+                    memberships:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        user_id: "fictional-meera"
+                        role: "caregiver"
+                        active: true
+                        joined_at: "2026-12-18T12:00:00Z"
+                        profile_grants:
+                          -
+                            profile_id: "10000000-0000-4000-8000-000000000002"
+                            permissions:
+                              - "profile.read"
+                              - "routine.read"
+                              - "task.read"
+                              - "task.complete"
+                              - "observation.read"
+                              - "observation.create"
+                              - "environment.read"
+                              - "environment.create"
+                              - "timeline.read"
+                              - "insight.read"
+                              - "alert.read"
+                              - "alert.resolve"
+                              - "assistant.use"
+                          -
+                            profile_id: "10000000-0000-4000-8000-000000000012"
+                            permissions:
+                              - "profile.read"
+                              - "routine.read"
+                              - "task.read"
+                              - "task.complete"
+                              - "observation.read"
+                              - "observation.create"
+                              - "environment.read"
+                              - "environment.create"
+                              - "timeline.read"
+                              - "insight.read"
+                              - "alert.read"
+                              - "alert.resolve"
+                              - "assistant.use"
+                    active_demo:
+                      family_id: "10000000-0000-4000-8000-000000000001"
+                      session_id: "10000000-0000-4000-8000-000000000003"
+                      owner_user_id: "fictional-rahul"
+                      expires_at: "2026-12-19T12:00:00Z"
+                      revision: 1
+                      can_simulate: true
+                      can_reset: false
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families:
+    get:
+      operationId: "listFamilies"
+      tags: ["Families"]
+      summary: "List families"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Only active memberships of the caller."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/FamilyPage"}
+              examples:
+                family:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        name: "Fictional winter household"
+                        owner_user_id: "fictional-rahul"
+                        timezone: "Asia/Kolkata"
+                    next_cursor: null
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createFamily"
+      tags: ["Families"]
+      summary: "Create family"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Eligible authenticated creator only. Restrict creation during demo-only operation. Derive owner from caller."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/FamilyCreate"}
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Family"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "getFamily"
+      tags: ["Families"]
+      summary: "Get family"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "Active member. Return permitted family metadata only."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Family"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    patch:
+      operationId: "updateFamily"
+      tags: ["Families"]
+      summary: "Update family"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Family admin only. Preserve historical times."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/FamilyUpdate"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Family"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/memberships:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "listMemberships"
+      tags: ["Memberships"]
+      summary: "List memberships"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Admin may list authorized members. Other roles receive narrowly scoped permitted membership information only. Only grant administrators receive pending_restorations for authorized targets on this page, including [] if none."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/MembershipPage"}
+              examples:
+                grantManager:
+                  summary: Separate fictional administration example requiring a distinct authorized admin
+                  value:
+                    items:
+                      - family_id: "10000000-0000-4000-8000-000000000001"
+                        user_id: fictional-meera
+                        role: caregiver
+                        profile_grants:
+                          - profile_id: "10000000-0000-4000-8000-000000000002"
+                            permissions: [profile.read, task.read]
+                        active: true
+                        joined_at: "2026-12-18T12:00:00Z"
+                    next_cursor: null
+                    pending_restorations:
+                      - authorization_id: "10000000-0000-4000-8000-000000000021"
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        user_id: fictional-meera
+                        permissions: [observation.read, observation.create]
+                        issued_at: "2026-12-18T12:20:00Z"
+                        expires_at: "2026-12-19T12:00:00Z"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createMembership"
+      tags: ["Memberships"]
+      summary: "Create membership"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Admin only. Direct grants to eligible existing demo accounts within consent limits. No email invitations."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/MembershipCreate"}
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Membership"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/memberships/{user_id}:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/userId"}
+    patch:
+      operationId: "updateMembership"
+      tags: ["Memberships"]
+      summary: "Update membership"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Admin only. Reject self-promotion, cross-family grants and elevation beyond consent. Use either ordinary changes or apply_restoration alone. Only a distinct authorized admin can apply the exact pending approval under R02. Ordinary edits cannot restore withheld access."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/MembershipUpdate'
+                - $ref: '#/components/schemas/RestorationApplicationPatch'
+            examples:
+              apply:
+                value:
+                  apply_restoration:
+                    authorization_id: "10000000-0000-4000-8000-000000000021"
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Membership"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    delete:
+      operationId: "revokeMembership"
+      tags: ["Memberships"]
+      summary: "Revoke membership"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Admin only. Revoke immediately, including cached retries."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      responses:
+        "204":
+          description: "Applied, no response body"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "listProfiles"
+      tags: ["Profiles"]
+      summary: "List profiles"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with profile.read on each returned profile."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/CareProfilePage"}
+              examples:
+                profiles:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        display_name: "Sunita"
+                        profile_type: "elderly"
+                        timezone: "Asia/Kolkata"
+                        consent_status: "granted"
+                        linked_user_id: null
+                        permitted_context:
+                          - "profile.read"
+                          - "observation.read"
+                          - "task.read"
+                          - "environment.read"
+                          - "timeline.read"
+                          - "insight.read"
+                          - "alert.read"
+                          - "alert.acknowledge"
+                          - "alert.assign"
+                          - "assistant.use"
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000012"
+                        display_name: "Aarav"
+                        profile_type: "baby"
+                        timezone: "Asia/Kolkata"
+                        consent_status: "granted"
+                        linked_user_id: null
+                        permitted_context:
+                          - "profile.read"
+                          - "observation.read"
+                          - "task.read"
+                          - "environment.read"
+                          - "timeline.read"
+                          - "insight.read"
+                          - "alert.read"
+                          - "alert.acknowledge"
+                          - "alert.assign"
+                          - "assistant.use"
+                    next_cursor: null
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createProfile"
+      tags: ["Profiles"]
+      summary: "Create profile"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Verified parent, self or explicitly authorized admin only. Verify creation authority independently of client input. Before committing, verify the caller can receive the resulting CareProfile under authorized creation and initial grant policy, including any required explicit profile.read grant. Reject otherwise. Administration alone confers no care access."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/ProfileCreate"}
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CareProfile', not: {required: [pending_restorations]}}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "getProfile"
+      tags: ["Profiles"]
+      summary: "Get profile"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: >-
+        All roles with profile.read for care metadata. Only verified linked self or a
+        preconfigured authorized guardian may view existing sharing limits. Return
+        those limits to that manager, omit them for every other viewer. If only
+        consent management remains authorized, return ConsentView alone, including
+        after revocation. Never return care information through that exception.
+        Include pending_restorations only for that verified manager in either
+        authorized projection. Return [] when no valid approvals remain.
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CareProfile'
+                  - $ref: '#/components/schemas/ConsentView'
+              examples:
+                consentManager:
+                  summary: Fictional management-only profile view before application
+                  value:
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    consent_status: granted
+                    sharing_limits:
+                      - user_id: fictional-meera
+                        permissions: [profile.read, task.read]
+                    pending_restorations:
+                      - authorization_id: "10000000-0000-4000-8000-000000000021"
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        user_id: fictional-meera
+                        permissions: [observation.read, observation.create]
+                        issued_at: "2026-12-18T12:20:00Z"
+                        expires_at: "2026-12-19T12:00:00Z"
+                sunita:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    display_name: "Sunita"
+                    profile_type: "elderly"
+                    timezone: "Asia/Kolkata"
+                    consent_status: "granted"
+                    linked_user_id: null
+                    permitted_context:
+                      - "profile.read"
+                      - "observation.read"
+                      - "task.read"
+                      - "environment.read"
+                      - "timeline.read"
+                      - "insight.read"
+                      - "alert.read"
+                      - "alert.acknowledge"
+                      - "alert.assign"
+                      - "assistant.use"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    patch:
+      operationId: "updateProfile"
+      tags: ["Profiles"]
+      summary: "Update profile"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "Parent, self or specifically delegated admin with profile.update for metadata. ConsentUpdate only by linked self or verified guardian under separate management authority, even if ordinary access is blocked. Apply revocation immediately. No expansion or role changes. Return no care data on update. Only verified linked self or guardian management may separately issue, replace or withdraw a pending restoration_authorization under R02. No ordinary read grant required for consent revocation. Return 204 without restoring access."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/ProfilePatch"}
+            examples:
+              authorize:
+                value:
+                  restoration_authorization:
+                    user_id: fictional-meera
+                    permissions: [observation.read, observation.create]
+              withdraw:
+                value:
+                  restoration_authorization:
+                    authorization_id: "10000000-0000-4000-8000-000000000021"
+                    withdraw: true
+              revoke:
+                summary: "Verified self or authorized guardian withdraws consent"
+                value:
+                  consent_status: "revoked"
+      responses:
+        "204":
+          description: "Applied, no response body. Successful consent revocation takes effect immediately."
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    delete:
+      operationId: "removeProfile"
+      tags: ["Profiles"]
+      summary: "Remove profile"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Verified linked self or guardian with explicit safe removal authority only. Deny if safe removal is unavailable."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      responses:
+        "204":
+          description: "Applied, no response body"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/routines:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "listRoutines"
+      tags: ["Routines"]
+      summary: "List routines"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "All roles with routine.read."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/RoutinePage"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createRoutine"
+      tags: ["Routines"]
+      summary: "Create routine"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "Parent, self or delegated caregiver with routine.manage. Schedule in profile timezone. Also require effective routine.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/RoutineCreate"}
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Routine"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/routines/{routine_id}:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+      - {"$ref":"#/components/parameters/routineId"}
+    patch:
+      operationId: "updateRoutine"
+      tags: ["Routines"]
+      summary: "Update routine"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Parent, self or delegated caregiver with routine.manage. Preserve past occurrences. Apply K02 supersession and preserve the exact cutoff boundary. Also require effective routine.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/RoutineUpdate"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Routine"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    delete:
+      operationId: "deactivateRoutine"
+      tags: ["Routines"]
+      summary: "Deactivate routine"
+      x-kushal-priority: "management"
+      x-implementation-status: "planned"
+      description: "Parent, self or delegated caregiver with routine.manage. Deactivate future schedule, retaining history. Apply K02 supersession and preserve the exact cutoff boundary."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      responses:
+        "204":
+          description: "Applied, no response body"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/tasks:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "listTasks"
+      tags: ["Tasks"]
+      summary: "List tasks"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with task.read per profile. Calculate the requested day in each profile timezone. Return the authorized occurrence summary and server-calculated actions without a routine lookup. Do not disclose restricted routine information. Apply K02 supersession and preserve the exact cutoff boundary."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+        - {"$ref":"#/components/parameters/Day"}
+        - {"$ref":"#/components/parameters/Profile"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/TaskOccurrencePage"}
+              examples:
+                afterGrace:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        task_id: "10000000-0000-4000-8000-000000000006"
+                        routine_id: "10000000-0000-4000-8000-000000000007"
+                        due_at: "2026-12-18T12:01:00Z"
+                        status: "unconfirmed"
+                        completed_at: null
+                        completed_by: null
+                        completion_actor_redacted: false
+                        routine_summary: {title: "Daily check-in", routine_type: "check_in"}
+                        assigned_user_id: "fictional-meera"
+                        assignee_redacted: false
+                        can_complete: true
+                        can_skip: false
+                        version: 2
+                        history:
+                          -
+                            action: "unconfirmed"
+                            actor_id: null
+                            actor_redacted: false
+                            performed_at: "2026-12-18T12:11:00Z"
+                            resulting_status: "unconfirmed"
+                    next_cursor: null
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/tasks/{task_id}/complete:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/taskId"}
+    post:
+      operationId: "completeTask"
+      tags: ["Tasks"]
+      summary: "Complete task"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Parent, self or caregiver with task.complete and applicable assignment. Accept late confirmation. Only pending or unconfirmed may complete. Preserve prior history. Match completion actor and timestamp to the server-recorded action. For new mutations use the K02 conflict order. Also require effective task.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+        - {"$ref":"#/components/parameters/Key"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/TaskComplete"}
+            examples:
+              late:
+                value:
+                  expected_version: 2
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/TaskOccurrence"}
+              examples:
+                late:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    task_id: "10000000-0000-4000-8000-000000000006"
+                    routine_id: "10000000-0000-4000-8000-000000000007"
+                    due_at: "2026-12-18T12:01:00Z"
+                    status: "completed"
+                    completed_at: "2026-12-18T12:18:00Z"
+                    completed_by: "fictional-meera"
+                    completion_actor_redacted: false
+                    routine_summary: {title: "Daily check-in", routine_type: "check_in"}
+                    assigned_user_id: "fictional-meera"
+                    assignee_redacted: false
+                    can_complete: false
+                    can_skip: false
+                    version: 3
+                    history:
+                      -
+                        action: "unconfirmed"
+                        actor_id: null
+                        actor_redacted: false
+                        performed_at: "2026-12-18T12:11:00Z"
+                        resulting_status: "unconfirmed"
+                      -
+                        action: "complete"
+                        actor_id: "fictional-meera"
+                        actor_redacted: false
+                        performed_at: "2026-12-18T12:18:00Z"
+                        resulting_status: "completed"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/tasks/{task_id}/skip:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/taskId"}
+    post:
+      operationId: "skipTask"
+      tags: ["Tasks"]
+      summary: "Skip task"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "Parent, self or caregiver with task.skip and applicable assignment. Require explicit skip note. Only pending or unconfirmed may be explicitly skipped. Preserve prior history. Use the K02 conflict order. Also require effective task.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/TaskSkip"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/TaskOccurrence"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/observations:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "listObservations"
+      tags: ["Observations"]
+      summary: "List observations"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with observation.read. Filter occurred_at using inclusive start_at and exclusive end_at. Require start_at < end_at when both supplied (422 VALIDATION_ERROR). Order by occurred_at descending, then observation_id descending. Reauthorize every page and restart without cursor when filters change."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+        - {"$ref":"#/components/parameters/Type"}
+        - {"$ref":"#/components/parameters/StartAt"}
+        - {"$ref":"#/components/parameters/EndAt"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ObservationPage"}
+              examples:
+                simulation:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        observation_type: "activity_steps"
+                        value: 800
+                        unit: "steps"
+                        occurred_at: "2026-12-18T12:05:00Z"
+                        source: "simulated"
+                        recorded_by: "fictional-meera"
+                        observation_id: "10000000-0000-4000-8000-000000000004"
+                        created_at: "2026-12-18T12:06:00Z"
+                    next_cursor: null
+                empty:
+                  value:
+                    items: []
+                    next_cursor: null
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createObservation"
+      tags: ["Observations"]
+      summary: "Create observation"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Parent, self or caregiver with observation.create. Validate type against profile, time, value, unit and manual origin. Derive actor and creation time. Also require effective observation.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+        - {"$ref":"#/components/parameters/Key"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/ObservationCreate"}
+            examples:
+              manual:
+                value:
+                  observation_type: "activity_steps"
+                  value: 800
+                  unit: "steps"
+                  occurred_at: "2026-12-18T12:05:00Z"
+                  source: "manual"
+              feedingWithoutVolume:
+                summary: "Aarav, volume unknown"
+                value:
+                  observation_type: "feeding_event"
+                  value: true
+                  unit: null
+                  source: "manual"
+                  occurred_at: "2026-12-18T12:10:00Z"
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Observation"}
+              examples:
+                manual:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    observation_type: "activity_steps"
+                    value: 800
+                    unit: "steps"
+                    occurred_at: "2026-12-18T12:05:00Z"
+                    source: "manual"
+                    recorded_by: "fictional-meera"
+                    observation_id: "10000000-0000-4000-8000-000000000014"
+                    created_at: "2026-12-18T12:06:00Z"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/environment:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "listReadings"
+      tags: ["Environment"]
+      summary: "List readings"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "All roles with environment.read. Filter observed_at using inclusive start_at and exclusive end_at. Require start_at < end_at when both supplied (422 VALIDATION_ERROR). Order by observed_at descending, then reading_id descending. Reauthorize every page and restart without cursor when filters change."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+        - {"$ref":"#/components/parameters/Scope"}
+        - {"$ref":"#/components/parameters/StartAt"}
+        - {"$ref":"#/components/parameters/EndAt"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/EnvironmentReadingPage"}
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "createReading"
+      tags: ["Environment"]
+      summary: "Create reading"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Parent, self or caregiver with environment.create. Manual indoor measurements only. Reject provider and simulated client sources. Only trusted backend paths can originate those readings. Also require effective environment.read and a safe authorized result before committing."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/EnvironmentCreate"}
+            examples:
+              manual:
+                value:
+                  location_scope: "indoor"
+                  temp_c: 16
+                  humidity_pct: 55
+                  observed_at: "2026-12-18T12:06:00Z"
+                  source: "manual"
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/EnvironmentReading"}
+              examples:
+                manual:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    location_scope: "indoor"
+                    temp_c: 16
+                    humidity_pct: 55
+                    observed_at: "2026-12-18T12:06:00Z"
+                    source: "manual"
+                    reading_id: "10000000-0000-4000-8000-000000000015"
+                    freshness: "available"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/weather:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "getWeather"
+      tags: ["Environment"]
+      summary: "Get weather"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "All roles with environment.read. Use a fictional location. Return unavailable with 200 when no weather is available. Live provider optional."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/WeatherResult"}
+              examples:
+                offline:
+                  value:
+                    availability: "unavailable"
+                    location_scope: "outdoor"
+                    reading: null
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/profiles/{profile_id}/insights:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/profileId"}
+    get:
+      operationId: "getInsights"
+      tags: ["Insights"]
+      summary: "Get insights"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "All roles with insight.read plus access to supporting information. Filter every reference. Apply C09 before returning derived content. Validate metric eligibility against the actual profile. Omit unreliable comparisons. Zero is recorded data, never a substitute for a missing observation."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Insights"}
+              examples:
+                learning:
+                  summary: "Fictional profile with three comparable prior records"
+                  value:
+                    items:
+                      -
+                        metric: "sleep_minutes"
+                        observed_value: 60
+                        baseline: null
+                        unit: "minutes"
+                        comparison_period:
+                          start: "2026-12-18T09:00:00Z"
+                          end: "2026-12-18T10:00:00Z"
+                        valid_prior_records: 3
+                        evidence: []
+                        missing_data: false
+                        status: "insufficient_history"
+                        flags: []
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/timeline:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "listTimeline"
+      tags: ["Timeline"]
+      summary: "List timeline"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with timeline.read and permission for the referenced resource. Apply C09 before returning derived content. Filter created_at using inclusive start_at and exclusive end_at. Require start_at < end_at when both supplied (422 VALIDATION_ERROR). Order by created_at descending, then event_id descending. Reauthorize every page and restart without cursor when filters change."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+        - {"$ref":"#/components/parameters/Profile"}
+        - {"$ref":"#/components/parameters/StartAt"}
+        - {"$ref":"#/components/parameters/EndAt"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/TimelineEventPage"}
+              examples:
+                followUp:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        event_id: "10000000-0000-4000-8000-000000000009"
+                        actor_id: "fictional-meera"
+                        event_type: "alert_resolved"
+                        referenced_id: "10000000-0000-4000-8000-000000000008"
+                        created_at: "2026-12-18T12:19:00Z"
+                        summary: "Follow-up resolved."
+                        reference_type: "alert"
+                    next_cursor: null
+                firstPage:
+                  summary: "One authorized event per page with earlier history available"
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        event_id: "10000000-0000-4000-8000-000000000009"
+                        actor_id: "fictional-meera"
+                        event_type: "alert_resolved"
+                        referenced_id: "10000000-0000-4000-8000-000000000008"
+                        created_at: "2026-12-18T12:19:00Z"
+                        summary: "Follow-up resolved."
+                        reference_type: "alert"
+                    next_cursor: "u7vXP5NjLkQwA9Gt"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/alerts:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    get:
+      operationId: "listAlerts"
+      tags: ["Alerts"]
+      summary: "List alerts"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with alert.read. Include authorized actionable open count, never per-user unread tracking. Apply C09 before returning derived content. Filter created_at using inclusive start_at and exclusive end_at. Require start_at < end_at when both supplied (422 VALIDATION_ERROR). Order by created_at descending, then alert_id descending. Reauthorize every page and restart without cursor when filters change. Count all currently actionable authorized open alerts in the selected family/profile independently of historical range, page and status filter. Count each visible open alert once when at least one next action satisfies effective alert.read, the specific action grant, applicable assignment requirements and safe response-disclosure requirements."
+      parameters:
+        - {"$ref":"#/components/parameters/Cursor"}
+        - {"$ref":"#/components/parameters/Limit"}
+        - {"$ref":"#/components/parameters/Profile"}
+        - {"$ref":"#/components/parameters/Status"}
+        - {"$ref":"#/components/parameters/StartAt"}
+        - {"$ref":"#/components/parameters/EndAt"}
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/AlertSummaryPage"}
+              examples:
+                rahul:
+                  value:
+                    items:
+                      -
+                        family_id: "10000000-0000-4000-8000-000000000001"
+                        profile_id: "10000000-0000-4000-8000-000000000002"
+                        alert_id: "10000000-0000-4000-8000-000000000008"
+                        type: "context_follow_up"
+                        priority: "follow_up"
+                        status: "new"
+                        reasons:
+                          -
+                            code: "LOW_RECORDED_ACTIVITY"
+                            message: "Recorded activity is below the comparable baseline."
+                            evidence:
+                              -
+                                type: "observation"
+                                id: "10000000-0000-4000-8000-000000000004"
+                          -
+                            code: "CHECK_IN_NOT_RECORDED"
+                            message: "No confirmation was recorded by the end of the grace period."
+                            evidence:
+                              -
+                                type: "task"
+                                id: "10000000-0000-4000-8000-000000000006"
+                          -
+                            code: "INDOOR_CONTEXT"
+                            message: "A simulated indoor reading crossed the configured demo threshold."
+                            evidence:
+                              -
+                                type: "environment"
+                                id: "10000000-0000-4000-8000-000000000005"
+                        suggested_action: "Check in with Sunita or her caregiver."
+                        assigned_user_id: null
+                        assignee_redacted: false
+                        created_at: "2026-12-18T12:12:00Z"
+                        updated_at: "2026-12-18T12:12:00Z"
+                        version: 1
+                    next_cursor: null
+                    actionable_count: 1
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/alerts/{alert_id}:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/alertId"}
+    get:
+      operationId: "getAlert"
+      tags: ["Alerts"]
+      summary: "Get alert"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "All roles with alert.read. Return authorized detail and follow-up history. Apply C09 before returning derived content."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/AlertDetail"}
+              examples:
+                restrictedResolution:
+                  value:
+                    alert_id: "10000000-0000-4000-8000-000000000008"
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    type: context_follow_up
+                    priority: follow_up
+                    status: resolved
+                    reasons:
+                      - code: CHECK_IN_NOT_RECORDED
+                        message: No confirmation was recorded by the end of the grace period.
+                        evidence:
+                          - type: task
+                            id: "10000000-0000-4000-8000-000000000006"
+                    suggested_action: Check in with the caregiver.
+                    assigned_user_id: null
+                    assignee_redacted: true
+                    created_at: "2026-12-18T12:12:00Z"
+                    updated_at: "2026-12-18T12:19:00Z"
+                    version: 4
+                    history:
+                      - action: acknowledge
+                        actor_id: fictional-rahul
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:13:00Z"
+                        resulting_status: acknowledged
+                      - action: assign
+                        actor_id: fictional-rahul
+                        actor_redacted: false
+                        assigned_user_id: null
+                        assignee_redacted: true
+                        performed_at: "2026-12-18T12:14:00Z"
+                        resulting_status: assigned
+                      - action: resolve
+                        actor_id: null
+                        actor_redacted: true
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:19:00Z"
+                        resulting_status: resolved
+                        note: Follow-up completed.
+                open:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    alert_id: "10000000-0000-4000-8000-000000000008"
+                    type: "context_follow_up"
+                    priority: "follow_up"
+                    status: "new"
+                    reasons:
+                      -
+                        code: "LOW_RECORDED_ACTIVITY"
+                        message: "Recorded activity is below the comparable baseline."
+                        evidence:
+                          -
+                            type: "observation"
+                            id: "10000000-0000-4000-8000-000000000004"
+                      -
+                        code: "CHECK_IN_NOT_RECORDED"
+                        message: "No confirmation was recorded by the end of the grace period."
+                        evidence:
+                          -
+                            type: "task"
+                            id: "10000000-0000-4000-8000-000000000006"
+                      -
+                        code: "INDOOR_CONTEXT"
+                        message: "A simulated indoor reading crossed the configured demo threshold."
+                        evidence:
+                          -
+                            type: "environment"
+                            id: "10000000-0000-4000-8000-000000000005"
+                    suggested_action: "Check in with Sunita or her caregiver."
+                    assigned_user_id: null
+                    assignee_redacted: false
+                    created_at: "2026-12-18T12:12:00Z"
+                    updated_at: "2026-12-18T12:12:00Z"
+                    version: 1
+                    history: []
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/alerts/{alert_id}/actions:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+      - {"$ref":"#/components/parameters/alertId"}
+    post:
+      operationId: "applyAlertAction"
+      tags: ["Alerts"]
+      summary: "Apply alert action"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Parent, self, caregiver or remote_member with the specific action grant. Only new to acknowledged (alert.acknowledge), acknowledged to assigned (alert.assign, active eligible assignee), assigned to resolved (alert.resolve, assigned authorized actor with outcome note). From any open state allow alert.dismiss with reason. Terminal resolved and dismissed. No reopening or reassignment. Atomically update version, history and timeline. Apply C09 before returning derived content. Derive actor from the authenticated subject. Check target membership, profile access and follow-up eligibility at assignment. Match persisted history and assignment on resolution. Later revocation never erases assignment. An eligible actor may dismiss with reason after assignee access loss. Without an eligible dismisser the alert can remain open in P0. Use the K02 conflict order. Also require effective alert.read and a safe authorized result before committing every action."
+      parameters:
+        - {"$ref":"#/components/parameters/DemoRevision"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/AlertAction"}
+            examples:
+              acknowledge:
+                value:
+                  action: "acknowledge"
+                  expected_version: 1
+              assign:
+                value:
+                  action: "assign"
+                  expected_version: 2
+                  assigned_user_id: "fictional-meera"
+              resolve:
+                value:
+                  action: "resolve"
+                  expected_version: 3
+                  note: "Spoke with Sunita and recorded her check-in."
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/AlertDetail"}
+              examples:
+                acknowledge:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    alert_id: "10000000-0000-4000-8000-000000000008"
+                    type: "context_follow_up"
+                    priority: "follow_up"
+                    status: "acknowledged"
+                    reasons:
+                      -
+                        code: "LOW_RECORDED_ACTIVITY"
+                        message: "Recorded activity is below the comparable baseline."
+                        evidence:
+                          -
+                            type: "observation"
+                            id: "10000000-0000-4000-8000-000000000004"
+                      -
+                        code: "CHECK_IN_NOT_RECORDED"
+                        message: "No confirmation was recorded by the end of the grace period."
+                        evidence:
+                          -
+                            type: "task"
+                            id: "10000000-0000-4000-8000-000000000006"
+                      -
+                        code: "INDOOR_CONTEXT"
+                        message: "A simulated indoor reading crossed the configured demo threshold."
+                        evidence:
+                          -
+                            type: "environment"
+                            id: "10000000-0000-4000-8000-000000000005"
+                    suggested_action: "Check in with Sunita or her caregiver."
+                    assigned_user_id: null
+                    assignee_redacted: false
+                    created_at: "2026-12-18T12:12:00Z"
+                    updated_at: "2026-12-18T12:13:00Z"
+                    version: 2
+                    history:
+                      -
+                        action: "acknowledge"
+                        actor_id: "fictional-rahul"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:13:00Z"
+                        resulting_status: "acknowledged"
+                assign:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    alert_id: "10000000-0000-4000-8000-000000000008"
+                    type: "context_follow_up"
+                    priority: "follow_up"
+                    status: "assigned"
+                    reasons:
+                      -
+                        code: "LOW_RECORDED_ACTIVITY"
+                        message: "Recorded activity is below the comparable baseline."
+                        evidence:
+                          -
+                            type: "observation"
+                            id: "10000000-0000-4000-8000-000000000004"
+                      -
+                        code: "CHECK_IN_NOT_RECORDED"
+                        message: "No confirmation was recorded by the end of the grace period."
+                        evidence:
+                          -
+                            type: "task"
+                            id: "10000000-0000-4000-8000-000000000006"
+                      -
+                        code: "INDOOR_CONTEXT"
+                        message: "A simulated indoor reading crossed the configured demo threshold."
+                        evidence:
+                          -
+                            type: "environment"
+                            id: "10000000-0000-4000-8000-000000000005"
+                    suggested_action: "Check in with Sunita or her caregiver."
+                    assigned_user_id: "fictional-meera"
+                    assignee_redacted: false
+                    created_at: "2026-12-18T12:12:00Z"
+                    updated_at: "2026-12-18T12:14:00Z"
+                    version: 3
+                    history:
+                      -
+                        action: "acknowledge"
+                        actor_id: "fictional-rahul"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:13:00Z"
+                        resulting_status: "acknowledged"
+                      -
+                        action: "assign"
+                        assigned_user_id: "fictional-meera"
+                        actor_id: "fictional-rahul"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:14:00Z"
+                        resulting_status: "assigned"
+                resolve:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    profile_id: "10000000-0000-4000-8000-000000000002"
+                    alert_id: "10000000-0000-4000-8000-000000000008"
+                    type: "context_follow_up"
+                    priority: "follow_up"
+                    status: "resolved"
+                    reasons:
+                      -
+                        code: "LOW_RECORDED_ACTIVITY"
+                        message: "Recorded activity is below the comparable baseline."
+                        evidence:
+                          -
+                            type: "observation"
+                            id: "10000000-0000-4000-8000-000000000004"
+                      -
+                        code: "CHECK_IN_NOT_RECORDED"
+                        message: "No confirmation was recorded by the end of the grace period."
+                        evidence:
+                          -
+                            type: "task"
+                            id: "10000000-0000-4000-8000-000000000006"
+                      -
+                        code: "INDOOR_CONTEXT"
+                        message: "A simulated indoor reading crossed the configured demo threshold."
+                        evidence:
+                          -
+                            type: "environment"
+                            id: "10000000-0000-4000-8000-000000000005"
+                    suggested_action: "Check in with Sunita or her caregiver."
+                    assigned_user_id: "fictional-meera"
+                    assignee_redacted: false
+                    created_at: "2026-12-18T12:12:00Z"
+                    updated_at: "2026-12-18T12:19:00Z"
+                    version: 4
+                    history:
+                      -
+                        action: "acknowledge"
+                        actor_id: "fictional-rahul"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:13:00Z"
+                        resulting_status: "acknowledged"
+                      -
+                        action: "assign"
+                        assigned_user_id: "fictional-meera"
+                        actor_id: "fictional-rahul"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:14:00Z"
+                        resulting_status: "assigned"
+                      -
+                        action: "resolve"
+                        note: "Spoke with Sunita and recorded her check-in."
+                        actor_id: "fictional-meera"
+                        actor_redacted: false
+                        assignee_redacted: false
+                        performed_at: "2026-12-18T12:19:00Z"
+                        resulting_status: "resolved"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /families/{family_id}/assistant/messages:
+    parameters:
+      - {"$ref":"#/components/parameters/familyId"}
+    post:
+      operationId: "askAssistant"
+      tags: ["Assistant"]
+      summary: "Ask assistant"
+      x-kushal-priority: "p0_support"
+      x-implementation-status: "planned"
+      description: "All roles with assistant.use and permission to read every grounding record. Restrict to selected family and optional profile. Treat prompts and notes as untrusted. Minimize identifiers. Bedrock read-only, no actions. Label deterministic fallback only for service unavailability. Never bypass a refusal, timeout safety check or blocked output. Report insufficient information honestly. Apply C09 before returning derived content. Filter current context before Bedrock or fallback. Both must remain read-only and non-clinical. Never diagnose, predict illness, change medication or routines, write records or dispatch help. For urgent concerns direct users to appropriate human or emergency assistance immediately without waiting for Kushal. Never use fallback to override refusal, insufficient information or missing authority. Protect references, limitations, counts and summaries. Use 503 SERVICE_UNAVAILABLE only if no standard assistant response can be produced."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/AssistantRequest"}
+            examples:
+              summary:
+                value:
+                  profile_id: "10000000-0000-4000-8000-000000000002"
+                  message: "Was the check-in confirmed?"
+                  language: "en"
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/AssistantResponse"}
+              examples:
+                fallback:
+                  value:
+                    answer: "The caregiver recorded a check-in confirmation at 12:18 UTC."
+                    status: "answered"
+                    source: "local_fallback"
+                    references:
+                      -
+                        type: "task"
+                        id: "10000000-0000-4000-8000-000000000006"
+                    limitations: ["Deterministic summary. Bedrock unavailable."]
+                refused:
+                  value:
+                    status: "refused"
+                    answer: null
+                    source: null
+                    references: []
+                    limitations: ["I cannot recommend medication changes. Contact a qualified clinician."]
+                insufficient_information:
+                  value:
+                    status: "insufficient_information"
+                    answer: null
+                    source: null
+                    references: []
+                    limitations: ["There is not enough information to answer."]
+                unavailable:
+                  value:
+                    status: "unavailable"
+                    answer: null
+                    source: null
+                    references: []
+                    limitations: ["The assistant is temporarily unavailable."]
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /demo/sessions:
+    post:
+      operationId: "createDemoSession"
+      tags: ["Demo"]
+      summary: "Create demo session"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: >-
+        Only preauthorized Rahul with demo creation entitlement while demo enabled. Provision isolated family with Sunita (elderly), Aarav (baby), fictional consent, guardian relationships and comparable history. Server enrolls Meera. No caller-specified participants. No client body or capability overrides accepted.
+        Authenticate Rahul, verify current creation entitlement, then look up the
+        creator-scoped key before testing uniqueness. Apply C07 first. Replay
+        identical authorized 201 results even while the session is active.
+        Same-key races create once, with 409 IDEMPOTENCY_IN_PROGRESS while
+        pending. Reject conflicting reuse with 409 IDEMPOTENCY_CONFLICT.
+        Never replay stale creation data after reset (409 STALE_DEMO_REVISION),
+        expiry (403 DEMO_EXPIRED if visible), membership or entitlement loss
+        (403 PERMISSION_DENIED or concealed 404), or into a replacement session.
+        Only for a new key enforce at most one active session for the trusted
+        Rahul and Meera pair. During an active session return 409 CONFLICT to
+        an authorized creator and refresh GET /me to resume. Different-key
+        races have one winner. Atomically enforce pair uniqueness, creation,
+        active association and idempotency outcome in SQLite and DynamoDB.
+        Use server time, never TTL cleanup. After fixed 24-hour expiry a fresh
+        authorized key can create a new isolated session despite retained old
+        data. Reset advances revision without extending expiry. Reject request
+        bodies as invalid input.
+      parameters:
+        - {"$ref":"#/components/parameters/Key"}
+      responses:
+        "201":
+          description: "Canonical created resource"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/DemoSession"}
+              examples:
+                created:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    session_id: "10000000-0000-4000-8000-000000000003"
+                    owner_user_id: "fictional-rahul"
+                    expires_at: "2026-12-19T12:00:00Z"
+                    revision: 1
+                    permitted_participants: ["fictional-rahul","fictional-meera"]
+                    can_simulate: true
+                    can_reset: true
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /demo/sessions/{session_id}/simulate:
+    parameters:
+      - {"$ref":"#/components/parameters/sessionId"}
+    post:
+      operationId: "simulateScenario"
+      tags: ["Demo"]
+      summary: "Simulate scenario"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Active authorized participant with simulation entitlement only. Check revision. Feed fictional inputs through normal validation, scheduling, comparison and alert logic. Never insert predetermined successful results. Reject client capability flags. Never trust a previously displayed capability."
+      parameters:
+        - {"$ref":"#/components/parameters/Key"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/Simulate"}
+            examples:
+              winter:
+                value:
+                  scenario: "winter_routine_deviation"
+                  expected_revision: 1
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/SimulationResult"}
+              examples:
+                winter:
+                  value:
+                    session_id: "10000000-0000-4000-8000-000000000003"
+                    revision: 1
+                    scenario: "winter_routine_deviation"
+                    evidence:
+                      -
+                        type: "observation"
+                        id: "10000000-0000-4000-8000-000000000004"
+                      -
+                        type: "environment"
+                        id: "10000000-0000-4000-8000-000000000005"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  /demo/sessions/{session_id}/reset:
+    parameters:
+      - {"$ref":"#/components/parameters/sessionId"}
+    post:
+      operationId: "resetDemoSession"
+      tags: ["Demo"]
+      summary: "Reset demo session"
+      x-kushal-priority: "first_demo"
+      x-implementation-status: "planned"
+      description: "Active session owner Rahul only. Conditionally reset only this session’s fictional records, advance revision, preserve identities and original expiry. Except for the C07 successful replay, reject stale writes and isolate previous revision retries. Reject client capability flags. Recheck current owner authority independently of can_reset."
+      parameters:
+        - {"$ref":"#/components/parameters/Key"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref":"#/components/schemas/Reset"}
+            examples:
+              reset:
+                value:
+                  expected_revision: 1
+      responses:
+        "200":
+          description: "Authorized result"
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/DemoSession"}
+              examples:
+                reset:
+                  value:
+                    family_id: "10000000-0000-4000-8000-000000000001"
+                    session_id: "10000000-0000-4000-8000-000000000003"
+                    owner_user_id: "fictional-rahul"
+                    expires_at: "2026-12-19T12:00:00Z"
+                    revision: 2
+                    permitted_participants: ["fictional-rahul","fictional-meera"]
+                    can_simulate: true
+                    can_reset: true
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "429": {"$ref":"#/components/responses/Error429"}
+        "500": {"$ref":"#/components/responses/Error500"}
+        "503": {"$ref":"#/components/responses/Error503"}
+components:
+  securitySchemes:
+    BearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Cognito access token or validated local equivalent in development only."
+  parameters:
+    StartAt:
+      name: "start_at"
+      in: "query"
+      required: false
+      description: "Inclusive UTC lower bound."
+      schema: {"$ref":"#/components/schemas/Instant"}
+    EndAt:
+      name: "end_at"
+      in: "query"
+      required: false
+      description: "Exclusive UTC upper bound."
+      schema: {"$ref":"#/components/schemas/Instant"}
+    familyId:
+      name: "family_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    profileId:
+      name: "profile_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    userId:
+      name: "user_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/Subject"}
+    routineId:
+      name: "routine_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    taskId:
+      name: "task_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    alertId:
+      name: "alert_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    sessionId:
+      name: "session_id"
+      in: "path"
+      required: true
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    Cursor:
+      name: "cursor"
+      in: "query"
+      required: false
+      schema: {"$ref":"#/components/schemas/Cursor"}
+      description: "Opaque continuation bound to authorized scope, filters and order. Reapply current authorization each page. Never expose protected identifiers or filter data. Reject invalid or incompatible cursors with 400 INVALID_CURSOR."
+    Limit:
+      name: "limit"
+      in: "query"
+      required: false
+      schema:
+        type: "integer"
+        minimum: 1
+        maximum: 100
+        default: 20
+    Profile:
+      name: "profile_id"
+      in: "query"
+      required: false
+      schema: {"$ref":"#/components/schemas/ResourceId"}
+    Day:
+      name: "date"
+      in: "query"
+      required: true
+      schema:
+        type: "string"
+        format: "date"
+    Type:
+      name: "observation_type"
+      in: "query"
+      required: false
+      schema: {"$ref":"#/components/schemas/ObservationType"}
+    Status:
+      name: "status"
+      in: "query"
+      required: false
+      schema: {"$ref":"#/components/schemas/AlertStatus"}
+    Scope:
+      name: "location_scope"
+      in: "query"
+      required: false
+      schema:
+        type: "string"
+        enum: ["indoor","outdoor"]
+    DemoRevision:
+      name: X-Demo-Revision
+      in: header
+      required: false
+      description: >-
+        Required by the server exactly when this mutation targets an existing demo family,
+        including creation within that family. Not required for non-demo families.
+        Supply the current revision from /me or the session response. Omission cannot
+        disable checks. Missing when required gives 400 DEMO_REVISION_REQUIRED;
+        invalid value gives 422 VALIDATION_ERROR; stale gives 409 STALE_DEMO_REVISION.
+      schema: {type: integer, minimum: 1}
+    Key:
+      name: "Idempotency-Key"
+      in: "header"
+      required: true
+      schema:
+        type: "string"
+        minLength: 1
+        pattern: "\\S"
+  responses:
+    Error400:
+      description: "Malformed request, invalid cursor or missing header. DEMO_REVISION_REQUIRED for absent required X-Demo-Revision. IDEMPOTENCY_KEY_REQUIRED for absent required Idempotency-Key. Correct before retry. BAD_REQUEST indicates malformed input. For INVALID_CURSOR restart the authorized filtered query without the cursor."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["BAD_REQUEST","INVALID_CURSOR","DEMO_REVISION_REQUIRED","IDEMPOTENCY_KEY_REQUIRED"]
+    Error401:
+      description: "AUTHENTICATION_REQUIRED for missing, invalid or expired authentication. Authenticate again."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["AUTHENTICATION_REQUIRED"]
+    Error403:
+      description: "PERMISSION_DENIED for a forbidden action, including implicit grant expansion. DEMO_EXPIRED only for a previously authorized participant allowed to know of expiry. Do not retry unchanged."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["PERMISSION_DENIED","DEMO_EXPIRED"]
+          examples:
+            denied:
+              value:
+                error:
+                  code: "PERMISSION_DENIED"
+                  message: "This action is not permitted."
+                  request_id: "example-denied"
+                  details: []
+            expired:
+              summary: "Only for an authorized participant allowed to know of expiry"
+              value:
+                error:
+                  code: "DEMO_EXPIRED"
+                  message: "Your demo has expired."
+                  request_id: "example-expired"
+                  details: []
+    Error404:
+      description: "RESOURCE_NOT_FOUND for absent or concealed resources. Use the same safe response across households. Do not disclose existence."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["RESOURCE_NOT_FOUND"]
+    Error409:
+      description: "Version, revision, state or idempotency conflict. STALE_VERSION requires refreshing the resource. STALE_DEMO_REVISION requires refreshing demo context and fresh user intent. IDEMPOTENCY_CONFLICT means different input under the same key. INVALID_TRANSITION means a forbidden task or alert state change. TASK_SUPERSEDED means a replaced future occurrence. For either, refresh the authorized view and never retry blindly. Only IDEMPOTENCY_IN_PROGRESS invites an automatic retry with identical input and key after a delay. CONFLICT covers other conflicts. Review the current authorized state before acting."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum:
+                          - "STALE_VERSION"
+                          - "STALE_DEMO_REVISION"
+                          - "IDEMPOTENCY_CONFLICT"
+                          - "IDEMPOTENCY_IN_PROGRESS"
+                          - "INVALID_TRANSITION"
+                          - "TASK_SUPERSEDED"
+                          - "CONFLICT"
+          examples:
+            activeDemo:
+              summary: Authorized fresh-key creation while the pair already has an active session
+              value:
+                error:
+                  code: CONFLICT
+                  message: "An active demo is already available. Refresh your account to continue."
+                  request_id: fictional-demo-request-02
+                  details: []
+            duplicatePending:
+              value:
+                error:
+                  code: "IDEMPOTENCY_IN_PROGRESS"
+                  message: "Request still processing. Retry the same request shortly."
+                  request_id: "demo-request-1"
+                  details: []
+            staleDemo:
+              value:
+                error:
+                  code: "STALE_DEMO_REVISION"
+                  message: "Refresh the demo before continuing."
+                  request_id: "demo-request-2"
+                  details: []
+            staleVersion:
+              value:
+                error:
+                  code: "STALE_VERSION"
+                  message: "Refresh the record before acting."
+                  request_id: "example-staleVersion"
+                  details: []
+    Error422:
+      description: "VALIDATION_ERROR for invalid parameters or request data, including a malformed revision, duplicate grant targets or duplicate sharing targets. Correct input before retry."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["VALIDATION_ERROR"]
+    Error429:
+      description: "Request limit exceeded. RATE_LIMITED. Respect applicable retry guidance and avoid repeated immediate requests."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["RATE_LIMITED"]
+    Error500:
+      description: "Unexpected server failure. INTERNAL_ERROR. Display a generic safe error without raw diagnostics."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["INTERNAL_ERROR"]
+    Error503:
+      description: "Service or required integration unavailable. SERVICE_UNAVAILABLE. Show a temporary-unavailability state."
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {"$ref":"#/components/schemas/ErrorResponse"}
+              -
+                properties:
+                  error:
+                    properties:
+                      code:
+                        type: "string"
+                        enum: ["SERVICE_UNAVAILABLE"]
+  schemas:
+    InsightMetric:
+      type: "string"
+      enum: ["activity_steps","sleep_minutes"]
+    TimelineEventType:
+      type: "string"
+      enum:
+        - "observation_recorded"
+        - "environment_recorded"
+        - "task_unconfirmed"
+        - "task_completed"
+        - "task_skipped"
+        - "alert_created"
+        - "alert_acknowledged"
+        - "alert_assigned"
+        - "alert_resolved"
+        - "alert_dismissed"
+    ResourceId:
+      type: "string"
+      format: "uuid"
+      description: "Opaque server-generated application identifier."
+    Subject:
+      type: "string"
+      minLength: 1
+      pattern: "\\S"
+      description: "Opaque validated Cognito sub or equivalent validated local subject. Never infer account ownership from user input."
+    Instant:
+      type: "string"
+      format: "date-time"
+      pattern: "Z$"
+      description: "RFC3339 UTC ending in Z."
+    Timezone:
+      type: "string"
+      minLength: 1
+      pattern: "\\S"
+      description: "Server validates IANA timezone names."
+    Role:
+      type: "string"
+      enum: ["admin","parent","self","caregiver","remote_member"]
+    Permission:
+      type: "string"
+      enum:
+        - "profile.read"
+        - "profile.update"
+        - "routine.read"
+        - "routine.manage"
+        - "task.read"
+        - "task.complete"
+        - "task.skip"
+        - "observation.read"
+        - "observation.create"
+        - "environment.read"
+        - "environment.create"
+        - "insight.read"
+        - "timeline.read"
+        - "alert.read"
+        - "alert.acknowledge"
+        - "alert.assign"
+        - "alert.resolve"
+        - "alert.dismiss"
+        - "assistant.use"
+    ProfileType:
+      type: "string"
+      enum: ["baby","elderly"]
+    Consent:
+      type: "string"
+      enum: ["pending","granted","revoked"]
+    Health:
+      type: "object"
+      additionalProperties: false
+      required: ["status"]
+      properties:
+        status:
+          const: "ready"
+    User:
+      type: "object"
+      additionalProperties: false
+      required: ["user_id","display_name","preferred_language","created_at"]
+      properties:
+        user_id: {"$ref":"#/components/schemas/Subject"}
+        display_name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        preferred_language:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        created_at: {"$ref":"#/components/schemas/Instant"}
+    ProfileGrant:
+      type: "object"
+      additionalProperties: false
+      description: "One per profile in the same family. Empty permissions convey no access. Grants cannot exceed role or consent."
+      required: ["profile_id","permissions"]
+      properties:
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        permissions:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Permission"}
+          uniqueItems: true
+    Membership:
+      type: "object"
+      additionalProperties: false
+      description: "One role per account per family. Return only authorized information."
+      required:
+        - "family_id"
+        - "user_id"
+        - "role"
+        - "profile_grants"
+        - "active"
+        - "joined_at"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        user_id: {"$ref":"#/components/schemas/Subject"}
+        role: {"$ref":"#/components/schemas/Role"}
+        profile_grants:
+          type: "array"
+          items: {"$ref":"#/components/schemas/ProfileGrant"}
+        active:
+          type: "boolean"
+        joined_at: {"$ref":"#/components/schemas/Instant"}
+    MembershipCreate:
+      type: "object"
+      additionalProperties: false
+      description: "Target existing eligible demo subject only. Never establishes caller identity."
+      required: ["user_id","role","profile_grants"]
+      properties:
+        user_id: {"$ref":"#/components/schemas/Subject"}
+        role: {"$ref":"#/components/schemas/Role"}
+        profile_grants:
+          type: "array"
+          items: {"$ref":"#/components/schemas/ProfileGrant"}
+    MembershipUpdate:
+      type: "object"
+      additionalProperties: false
+      properties:
+        role: {"$ref":"#/components/schemas/Role"}
+        profile_grants:
+          type: "array"
+          items: {"$ref":"#/components/schemas/ProfileGrant"}
+      minProperties: 1
+    Family:
+      type: "object"
+      additionalProperties: false
+      required: ["family_id","name","timezone","owner_user_id"]
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        owner_user_id: {"$ref":"#/components/schemas/Subject"}
+    FamilyCreate:
+      type: "object"
+      additionalProperties: false
+      required: ["name","timezone"]
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+    FamilyUpdate:
+      type: "object"
+      additionalProperties: false
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+      minProperties: 1
+    Me:
+      type: "object"
+      additionalProperties: false
+      description: "Own active memberships and authorized current demo only. Null when absent."
+      required: ["user","memberships","active_demo"]
+      properties:
+        user: {"$ref":"#/components/schemas/User"}
+        memberships:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Membership"}
+        active_demo:
+          anyOf:
+            - {"$ref":"#/components/schemas/DemoSummary"}
+            -
+              type: "null"
+    SharingLimit:
+      type: "object"
+      additionalProperties: false
+      description: "Upper bound for an existing member on this profile. Can only narrow existing sharing. An empty set removes access."
+      required: ["user_id","permissions"]
+      properties:
+        user_id: {"$ref":"#/components/schemas/Subject"}
+        permissions:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Permission"}
+          uniqueItems: true
+    ConsentView:
+      description: "Management-only projection for the selected profile. No care fields or access to underlying records."
+      type: object
+      additionalProperties: false
+      required: [profile_id, consent_status, sharing_limits]
+      properties:
+        profile_id: {$ref: '#/components/schemas/ResourceId'}
+        consent_status: {$ref: '#/components/schemas/Consent'}
+        sharing_limits:
+          type: array
+          items: {$ref: '#/components/schemas/SharingLimit'}
+        pending_restorations:
+          type: array
+          readOnly: true
+          items: {$ref: '#/components/schemas/PendingRestoration'}
+    CareProfile:
+      type: "object"
+      additionalProperties: false
+      description: "Effective permissions of caller. Only disclose a linked subject or optional fictional contact to authorized viewers."
+      required:
+        - "family_id"
+        - "profile_id"
+        - "display_name"
+        - "profile_type"
+        - "timezone"
+        - "consent_status"
+        - "linked_user_id"
+        - "permitted_context"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        display_name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        profile_type: {"$ref":"#/components/schemas/ProfileType"}
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        consent_status: {"$ref":"#/components/schemas/Consent"}
+        linked_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        permitted_context:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Permission"}
+          uniqueItems: true
+        contact:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        sharing_limits:
+          description: "Only for verified sharing managers. Empty means no explicit limits, never a grant."
+          type: array
+          items: {$ref: '#/components/schemas/SharingLimit'}
+        pending_restorations:
+          type: array
+          readOnly: true
+          items: {$ref: '#/components/schemas/PendingRestoration'}
+    ProfileCreate:
+      type: "object"
+      additionalProperties: false
+      description: "Server establishes identity links and consent from verified context. Never accept guardian or ownership claims."
+      required: ["display_name","profile_type","timezone"]
+      properties:
+        display_name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        profile_type: {"$ref":"#/components/schemas/ProfileType"}
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        contact:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+    ProfileUpdate:
+      type: "object"
+      additionalProperties: false
+      properties:
+        display_name:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        contact:
+          anyOf:
+            -
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+            -
+              type: "null"
+      minProperties: 1
+    ConsentUpdate:
+      type: "object"
+      additionalProperties: false
+      properties:
+        consent_status: {"$ref":"#/components/schemas/Consent"}
+        sharing_limits:
+          type: "array"
+          items: {"$ref":"#/components/schemas/SharingLimit"}
+      minProperties: 1
+      description: "Verified linked self or preconfigured guardian only. pending to granted or revoked, granted to revoked, revoked to pending only. No direct regrant or automatic restoration. Reject duplicate targets and any expansion."
+    ProfilePatch:
+      oneOf:
+        - {"$ref":"#/components/schemas/ProfileUpdate"}
+        - {"$ref":"#/components/schemas/ConsentUpdate"}
+        - $ref: '#/components/schemas/RestorationAuthorizationPatch'
+    RestorationAuthorizationRequest:
+      description: Approve or replace an exact set, or withdraw a specific pending approval.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [user_id, permissions]
+          properties:
+            user_id: {$ref: '#/components/schemas/Subject'}
+            permissions:
+              type: array
+              minItems: 1
+              maxItems: 19
+              uniqueItems: true
+              items: {$ref: '#/components/schemas/Permission'}
+        - type: object
+          additionalProperties: false
+          required: [authorization_id, withdraw]
+          properties:
+            authorization_id: {$ref: '#/components/schemas/ResourceId'}
+            withdraw: {const: true}
+    RestorationAuthorizationPatch:
+      type: object
+      additionalProperties: false
+      required: [restoration_authorization]
+      properties:
+        restoration_authorization: {$ref: '#/components/schemas/RestorationAuthorizationRequest'}
+    RestorationApplicationRequest:
+      type: object
+      additionalProperties: false
+      required: [authorization_id]
+      properties:
+        authorization_id: {$ref: '#/components/schemas/ResourceId'}
+    RestorationApplicationPatch:
+      type: object
+      additionalProperties: false
+      required: [apply_restoration]
+      properties:
+        apply_restoration: {$ref: '#/components/schemas/RestorationApplicationRequest'}
+    PendingRestoration:
+      description: Currently pending server-issued authorization visible only in the approved R02 management views.
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [authorization_id, family_id, profile_id, user_id, permissions, issued_at, expires_at]
+      properties:
+        authorization_id: {$ref: '#/components/schemas/ResourceId'}
+        family_id: {$ref: '#/components/schemas/ResourceId'}
+        profile_id: {$ref: '#/components/schemas/ResourceId'}
+        user_id: {$ref: '#/components/schemas/Subject'}
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 19
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Permission'}
+        issued_at: {$ref: '#/components/schemas/Instant'}
+        expires_at: {$ref: '#/components/schemas/Instant'}
+    TaskStatus:
+      type: "string"
+      enum: ["pending","completed","unconfirmed","skipped"]
+    RoutineSummary:
+      type: "object"
+      additionalProperties: false
+      readOnly: true
+      description: "Authorized occurrence-time snapshot, never a live join that rewrites task history."
+      required: ["title","routine_type"]
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        routine_type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+    ExistingAssignment:
+      type: "object"
+      description: "Existing assignee, visible or redacted. Never null with false."
+      required: ["assigned_user_id","assignee_redacted"]
+      oneOf:
+        -
+          properties:
+            assigned_user_id: {"$ref":"#/components/schemas/Subject"}
+            assignee_redacted:
+              const: false
+        -
+          properties:
+            assigned_user_id:
+              type: "null"
+            assignee_redacted:
+              const: true
+    HumanActor:
+      type: "object"
+      description: "Authenticated human actor, visible or redacted. An absent actor is invalid."
+      required: ["actor_id","actor_redacted"]
+      oneOf:
+        -
+          properties:
+            actor_id: {"$ref":"#/components/schemas/Subject"}
+            actor_redacted:
+              const: false
+        -
+          properties:
+            actor_id:
+              type: "null"
+            actor_redacted:
+              const: true
+    TaskActionHistoryEntry:
+      type: "object"
+      additionalProperties: false
+      description: "Null actor for scheduler. Skip requires a note. Retain past transitions after late confirmation."
+      required: ["action","actor_id","performed_at","resulting_status","actor_redacted"]
+      properties:
+        action:
+          type: "string"
+          enum: ["complete","skip","unconfirmed"]
+        actor_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        performed_at: {"$ref":"#/components/schemas/Instant"}
+        note:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        resulting_status: {"$ref":"#/components/schemas/TaskStatus"}
+        actor_redacted:
+          type: "boolean"
+          readOnly: true
+      oneOf:
+        -
+          allOf:
+            -
+              properties:
+                actor_id:
+                  type: "null"
+                actor_redacted:
+                  const: false
+            -
+              properties:
+                action:
+                  const: "unconfirmed"
+                resulting_status:
+                  const: "unconfirmed"
+        -
+          allOf:
+            - {"$ref":"#/components/schemas/HumanActor"}
+            -
+              properties:
+                action:
+                  const: "complete"
+                resulting_status:
+                  const: "completed"
+        -
+          required: ["note"]
+          allOf:
+            - {"$ref":"#/components/schemas/HumanActor"}
+            -
+              properties:
+                action:
+                  const: "skip"
+                resulting_status:
+                  const: "skipped"
+    TaskOccurrence:
+      type: "object"
+      additionalProperties: false
+      description: "Only completion populates completed_at and completed_by. This records a self-report, never verifies the underlying activity. Preserve historical title, type and applicable assignment. For list, completion and skip, expose only tasks whose embedded summary the caller may see. Compute capabilities at response time from authentication, active membership, role, explicit task grants, consent, profile and family scope, assignment, state and active demo context. They convey no authority. Recheck on every action. Apply the K02 identity policy to assignments, completion and history."
+      required:
+        - "family_id"
+        - "profile_id"
+        - "task_id"
+        - "routine_id"
+        - "due_at"
+        - "status"
+        - "completed_at"
+        - "completed_by"
+        - "version"
+        - "history"
+        - "routine_summary"
+        - "assigned_user_id"
+        - "assignee_redacted"
+        - "can_complete"
+        - "can_skip"
+        - "completion_actor_redacted"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        task_id: {"$ref":"#/components/schemas/ResourceId"}
+        routine_id: {"$ref":"#/components/schemas/ResourceId"}
+        due_at: {"$ref":"#/components/schemas/Instant"}
+        status: {"$ref":"#/components/schemas/TaskStatus"}
+        completed_at:
+          anyOf:
+            - {"$ref":"#/components/schemas/Instant"}
+            -
+              type: "null"
+        completed_by:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        version:
+          type: "integer"
+          minimum: 1
+        history:
+          type: "array"
+          items: {"$ref":"#/components/schemas/TaskActionHistoryEntry"}
+        routine_summary: {"$ref":"#/components/schemas/RoutineSummary"}
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        assignee_redacted:
+          type: "boolean"
+          readOnly: true
+        can_complete:
+          type: "boolean"
+          readOnly: true
+        can_skip:
+          type: "boolean"
+          readOnly: true
+        completion_actor_redacted:
+          type: "boolean"
+          readOnly: true
+      allOf:
+        -
+          anyOf:
+            - {"$ref":"#/components/schemas/ExistingAssignment"}
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          if:
+            properties:
+              status:
+                const: "completed"
+          then:
+            allOf:
+              -
+                properties:
+                  completed_at: {"$ref":"#/components/schemas/Instant"}
+              -
+                oneOf:
+                  -
+                    properties:
+                      completed_by: {"$ref":"#/components/schemas/Subject"}
+                      completion_actor_redacted:
+                        const: false
+                  -
+                    properties:
+                      completed_by:
+                        type: "null"
+                      completion_actor_redacted:
+                        const: true
+          else:
+            properties:
+              completed_at:
+                type: "null"
+              completed_by:
+                type: "null"
+              completion_actor_redacted:
+                const: false
+        -
+          oneOf:
+            -
+              properties:
+                status:
+                  const: "pending"
+                history:
+                  maxItems: 0
+            -
+              properties:
+                status:
+                  const: "unconfirmed"
+                history:
+                  minItems: 1
+                  maxItems: 1
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "unconfirmed"
+            -
+              properties:
+                status:
+                  const: "completed"
+                can_complete:
+                  const: false
+                can_skip:
+                  const: false
+                history:
+                  oneOf:
+                    -
+                      minItems: 1
+                      maxItems: 1
+                      prefixItems:
+                        -
+                          properties:
+                            action:
+                              const: "complete"
+                    -
+                      minItems: 2
+                      maxItems: 2
+                      prefixItems:
+                        -
+                          properties:
+                            action:
+                              const: "unconfirmed"
+                        -
+                          properties:
+                            action:
+                              const: "complete"
+            -
+              properties:
+                status:
+                  const: "skipped"
+                can_complete:
+                  const: false
+                can_skip:
+                  const: false
+                history:
+                  oneOf:
+                    -
+                      minItems: 1
+                      maxItems: 1
+                      prefixItems:
+                        -
+                          properties:
+                            action:
+                              const: "skip"
+                    -
+                      minItems: 2
+                      maxItems: 2
+                      prefixItems:
+                        -
+                          properties:
+                            action:
+                              const: "unconfirmed"
+                        -
+                          properties:
+                            action:
+                              const: "skip"
+        -
+          if:
+            properties:
+              completion_actor_redacted:
+                const: true
+          then:
+            properties:
+              history:
+                contains:
+                  properties:
+                    action:
+                      const: "complete"
+                    actor_redacted:
+                      const: true
+          else:
+            properties:
+              history:
+                not:
+                  contains:
+                    properties:
+                      action:
+                        const: "complete"
+                      actor_redacted:
+                        const: true
+    TaskComplete:
+      type: "object"
+      additionalProperties: false
+      required: ["expected_version"]
+      properties:
+        expected_version:
+          type: "integer"
+          minimum: 1
+    TaskSkip:
+      type: "object"
+      additionalProperties: false
+      required: ["expected_version","note"]
+      properties:
+        expected_version:
+          type: "integer"
+          minimum: 1
+        note:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+    ErrorCode:
+      description: "Stable application identifiers. The HTTP response selects the allowed subset. Handle unknown infrastructure errors by status or transport failure."
+      type: "string"
+      minLength: 1
+      pattern: "\\S"
+      x-kushal-status-codes:
+        "400": ["BAD_REQUEST","INVALID_CURSOR","DEMO_REVISION_REQUIRED","IDEMPOTENCY_KEY_REQUIRED"]
+        "401": ["AUTHENTICATION_REQUIRED"]
+        "403": ["PERMISSION_DENIED","DEMO_EXPIRED"]
+        "404": ["RESOURCE_NOT_FOUND"]
+        "409":
+          - "STALE_VERSION"
+          - "STALE_DEMO_REVISION"
+          - "IDEMPOTENCY_CONFLICT"
+          - "IDEMPOTENCY_IN_PROGRESS"
+          - "INVALID_TRANSITION"
+          - "TASK_SUPERSEDED"
+          - "CONFLICT"
+        "422": ["VALIDATION_ERROR"]
+        "429": ["RATE_LIMITED"]
+        "500": ["INTERNAL_ERROR"]
+        "503": ["SERVICE_UNAVAILABLE"]
+      enum:
+        - "BAD_REQUEST"
+        - "INVALID_CURSOR"
+        - "DEMO_REVISION_REQUIRED"
+        - "IDEMPOTENCY_KEY_REQUIRED"
+        - "AUTHENTICATION_REQUIRED"
+        - "PERMISSION_DENIED"
+        - "DEMO_EXPIRED"
+        - "RESOURCE_NOT_FOUND"
+        - "STALE_VERSION"
+        - "STALE_DEMO_REVISION"
+        - "IDEMPOTENCY_CONFLICT"
+        - "IDEMPOTENCY_IN_PROGRESS"
+        - "INVALID_TRANSITION"
+        - "TASK_SUPERSEDED"
+        - "CONFLICT"
+        - "VALIDATION_ERROR"
+        - "RATE_LIMITED"
+        - "INTERNAL_ERROR"
+        - "SERVICE_UNAVAILABLE"
+    ErrorResponse:
+      type: "object"
+      additionalProperties: false
+      description: "Safe descriptions only. No raw inputs, secrets, care notes, stack traces or unauthorized identifiers."
+      required: ["error"]
+      properties:
+        error:
+          type: "object"
+          additionalProperties: false
+          required: ["code","message","request_id","details"]
+          properties:
+            code: {"$ref":"#/components/schemas/ErrorCode"}
+            message:
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+            request_id:
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+            details:
+              type: "array"
+              items:
+                type: "object"
+                additionalProperties: false
+                required: ["field","message"]
+                properties:
+                  field:
+                    type: "string"
+                    minLength: 1
+                    pattern: "\\S"
+                  message:
+                    type: "string"
+                    minLength: 1
+                    pattern: "\\S"
+    Routine:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "family_id"
+        - "profile_id"
+        - "routine_id"
+        - "routine_type"
+        - "title"
+        - "local_time"
+        - "weekdays"
+        - "timezone"
+        - "grace_minutes"
+        - "assigned_user_id"
+        - "active"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        routine_id: {"$ref":"#/components/schemas/ResourceId"}
+        routine_type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        title:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        local_time:
+          type: "string"
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        weekdays:
+          type: "array"
+          items:
+            type: "integer"
+            minimum: 1
+            maximum: 7
+          uniqueItems: true
+          minItems: 1
+          description: "ISO Monday 1 through Sunday 7."
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        grace_minutes:
+          type: "integer"
+          minimum: 0
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        active:
+          type: "boolean"
+    RoutineCreate:
+      type: "object"
+      additionalProperties: false
+      description: "Timezone must match profile. Null assignee means unassigned. Validate assignee eligibility."
+      required:
+        - "routine_type"
+        - "title"
+        - "local_time"
+        - "weekdays"
+        - "timezone"
+        - "grace_minutes"
+        - "assigned_user_id"
+      properties:
+        routine_type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        title:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        local_time:
+          type: "string"
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        weekdays:
+          type: "array"
+          items:
+            type: "integer"
+            minimum: 1
+            maximum: 7
+          uniqueItems: true
+          minItems: 1
+          description: "ISO Monday 1 through Sunday 7."
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        grace_minutes:
+          type: "integer"
+          minimum: 0
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+    RoutineUpdate:
+      type: "object"
+      additionalProperties: false
+      description: "Update future schedules only. Use profile timezone and validate assignee. Reconcile pending occurrences without duplication. Preserve historical records."
+      properties:
+        routine_type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        title:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        local_time:
+          type: "string"
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        weekdays:
+          type: "array"
+          items:
+            type: "integer"
+            minimum: 1
+            maximum: 7
+          uniqueItems: true
+          minItems: 1
+          description: "ISO Monday 1 through Sunday 7."
+        timezone: {"$ref":"#/components/schemas/Timezone"}
+        grace_minutes:
+          type: "integer"
+          minimum: 0
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+      minProperties: 1
+    ObservationType:
+      type: "string"
+      enum:
+        - "activity_steps"
+        - "check_in"
+        - "feeding_ml"
+        - "feeding_event"
+        - "sleep_minutes"
+        - "diaper_change"
+        - "caregiver_note"
+    ActivityStepsFields:
+      type: "object"
+      description: "Elderly only"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "activity_steps"
+        value:
+          type: "integer"
+          minimum: 0
+        unit:
+          const: "steps"
+    CheckInFields:
+      type: "object"
+      description: "Elderly only"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "check_in"
+        value:
+          const: true
+        unit:
+          const: null
+    FeedingMlFields:
+      type: "object"
+      description: "Baby only. Use feeding_event when volume is unknown"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "feeding_ml"
+        value:
+          type: "number"
+          exclusiveMinimum: 0
+        unit:
+          const: "ml"
+    FeedingEventFields:
+      type: "object"
+      description: "Baby only"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "feeding_event"
+        value:
+          const: true
+        unit:
+          const: null
+    SleepMinutesFields:
+      type: "object"
+      description: "Baby or elderly"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "sleep_minutes"
+        value:
+          type: "integer"
+          minimum: 0
+        unit:
+          const: "minutes"
+    DiaperChangeFields:
+      type: "object"
+      description: "Baby only"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "diaper_change"
+        value:
+          const: true
+        unit:
+          const: null
+    CaregiverNoteFields:
+      type: "object"
+      description: "Baby or elderly. Trim before validation. Treat as untrusted text"
+      required: ["observation_type","value","unit"]
+      properties:
+        observation_type:
+          const: "caregiver_note"
+        value:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+          maxLength: 500
+        unit:
+          const: null
+    ObservationCreate:
+      type: "object"
+      description: "Validate profile compatibility on server. Zero is a recorded value. Never synthesize missing events. Reject future ordinary observations."
+      required: ["occurred_at","source"]
+      properties:
+        occurred_at: {"$ref":"#/components/schemas/Instant"}
+        source:
+          const: "manual"
+      oneOf:
+        - {"$ref":"#/components/schemas/ActivityStepsFields"}
+        - {"$ref":"#/components/schemas/CheckInFields"}
+        - {"$ref":"#/components/schemas/FeedingMlFields"}
+        - {"$ref":"#/components/schemas/FeedingEventFields"}
+        - {"$ref":"#/components/schemas/SleepMinutesFields"}
+        - {"$ref":"#/components/schemas/DiaperChangeFields"}
+        - {"$ref":"#/components/schemas/CaregiverNoteFields"}
+      discriminator:
+        propertyName: "observation_type"
+        mapping:
+          activity_steps: "#/components/schemas/ActivityStepsFields"
+          check_in: "#/components/schemas/CheckInFields"
+          feeding_ml: "#/components/schemas/FeedingMlFields"
+          feeding_event: "#/components/schemas/FeedingEventFields"
+          sleep_minutes: "#/components/schemas/SleepMinutesFields"
+          diaper_change: "#/components/schemas/DiaperChangeFields"
+          caregiver_note: "#/components/schemas/CaregiverNoteFields"
+      unevaluatedProperties: false
+    Observation:
+      type: "object"
+      description: "Validate profile compatibility on server. Zero is a recorded value. Never synthesize missing events. Reject future ordinary observations."
+      required:
+        - "occurred_at"
+        - "source"
+        - "family_id"
+        - "profile_id"
+        - "observation_id"
+        - "recorded_by"
+        - "created_at"
+      properties:
+        occurred_at: {"$ref":"#/components/schemas/Instant"}
+        source:
+          type: "string"
+          enum: ["manual","sensor","simulated"]
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        observation_id: {"$ref":"#/components/schemas/ResourceId"}
+        recorded_by: {"$ref":"#/components/schemas/Subject"}
+        created_at: {"$ref":"#/components/schemas/Instant"}
+      oneOf:
+        - {"$ref":"#/components/schemas/ActivityStepsFields"}
+        - {"$ref":"#/components/schemas/CheckInFields"}
+        - {"$ref":"#/components/schemas/FeedingMlFields"}
+        - {"$ref":"#/components/schemas/FeedingEventFields"}
+        - {"$ref":"#/components/schemas/SleepMinutesFields"}
+        - {"$ref":"#/components/schemas/DiaperChangeFields"}
+        - {"$ref":"#/components/schemas/CaregiverNoteFields"}
+      discriminator:
+        propertyName: "observation_type"
+        mapping:
+          activity_steps: "#/components/schemas/ActivityStepsFields"
+          check_in: "#/components/schemas/CheckInFields"
+          feeding_ml: "#/components/schemas/FeedingMlFields"
+          feeding_event: "#/components/schemas/FeedingEventFields"
+          sleep_minutes: "#/components/schemas/SleepMinutesFields"
+          diaper_change: "#/components/schemas/DiaperChangeFields"
+          caregiver_note: "#/components/schemas/CaregiverNoteFields"
+      unevaluatedProperties: false
+    EnvironmentCreate:
+      type: "object"
+      additionalProperties: false
+      required: ["location_scope","source","temp_c","observed_at"]
+      properties:
+        location_scope:
+          const: "indoor"
+        source:
+          const: "manual"
+        temp_c:
+          type: "number"
+        humidity_pct:
+          type: "number"
+          minimum: 0
+          maximum: 100
+        observed_at: {"$ref":"#/components/schemas/Instant"}
+    EnvironmentReading:
+      type: "object"
+      additionalProperties: false
+      description: "Use configured freshness interval. Provider readings are outdoor only. Never substitute outdoor readings for indoor measurements. Verify source from the ingestion path. Only the trusted backend can label provider data. Mark simulated indoor or outdoor data as fictional and restrict it to authorized current-revision demo processing. Never display it as measured data."
+      required:
+        - "family_id"
+        - "profile_id"
+        - "reading_id"
+        - "location_scope"
+        - "source"
+        - "temp_c"
+        - "observed_at"
+        - "freshness"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        reading_id: {"$ref":"#/components/schemas/ResourceId"}
+        location_scope:
+          type: "string"
+          enum: ["indoor","outdoor"]
+        source:
+          type: "string"
+          enum: ["manual","simulated","provider"]
+        temp_c:
+          type: "number"
+        humidity_pct:
+          type: "number"
+          minimum: 0
+          maximum: 100
+        observed_at: {"$ref":"#/components/schemas/Instant"}
+        freshness:
+          type: "string"
+          enum: ["available","stale"]
+      oneOf:
+        -
+          properties:
+            source:
+              const: "manual"
+            location_scope:
+              const: "indoor"
+        -
+          properties:
+            source:
+              const: "provider"
+            location_scope:
+              const: "outdoor"
+        -
+          properties:
+            source:
+              const: "simulated"
+    WeatherResult:
+      oneOf:
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["availability","location_scope","reading"]
+          properties:
+            availability:
+              const: "unavailable"
+            location_scope:
+              const: "outdoor"
+            reading:
+              type: "null"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["availability","location_scope","reading"]
+          properties:
+            availability:
+              const: "available"
+            location_scope:
+              const: "outdoor"
+            reading:
+              allOf:
+                - {"$ref":"#/components/schemas/EnvironmentReading"}
+                -
+                  properties:
+                    location_scope:
+                      const: "outdoor"
+                    freshness:
+                      const: "available"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["availability","location_scope","reading"]
+          properties:
+            availability:
+              const: "stale"
+            location_scope:
+              const: "outdoor"
+            reading:
+              allOf:
+                - {"$ref":"#/components/schemas/EnvironmentReading"}
+                -
+                  properties:
+                    location_scope:
+                      const: "outdoor"
+                    freshness:
+                      const: "stale"
+      description: "Fictional location only. Report unavailable when no reading exists."
+    EvidenceReference:
+      type: "object"
+      additionalProperties: false
+      required: ["type","id"]
+      properties:
+        type:
+          type: "string"
+          enum: ["task","observation","environment","alert","routine"]
+        id: {"$ref":"#/components/schemas/ResourceId"}
+    Insight:
+      type: "object"
+      additionalProperties: false
+      description: "Use currently authorized evidence only. Steps apply to elderly profiles, sleep to baby and elderly profiles. Runtime must check profile type. Use one unambiguous total per completed equivalent window for up to 14 comparable prior days, excluding current, future and incomplete windows. Never aggregate overlapping or ambiguous observations. Use median and MAD with zero-spread and finite-number safeguards. Recompute or omit restricted comparisons, counts and explanations. Missing current information takes precedence over insufficient history. Never infer a deviation from sparse history alone or interpret clinically."
+      required:
+        - "metric"
+        - "observed_value"
+        - "baseline"
+        - "unit"
+        - "comparison_period"
+        - "valid_prior_records"
+        - "evidence"
+        - "missing_data"
+        - "status"
+        - "flags"
+      properties:
+        metric: {"$ref":"#/components/schemas/InsightMetric"}
+        observed_value:
+          anyOf:
+            -
+              type: "number"
+            -
+              type: "null"
+        baseline:
+          anyOf:
+            -
+              type: "number"
+            -
+              type: "null"
+        unit:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        comparison_period:
+          type: "object"
+          additionalProperties: false
+          required: ["start","end"]
+          properties:
+            start: {"$ref":"#/components/schemas/Instant"}
+            end: {"$ref":"#/components/schemas/Instant"}
+        valid_prior_records:
+          type: "integer"
+          minimum: 0
+          maximum: 14
+        evidence:
+          type: "array"
+          items: {"$ref":"#/components/schemas/EvidenceReference"}
+        missing_data:
+          type: "boolean"
+        status:
+          type: "string"
+          enum: ["insufficient_history","unconfirmed","comparable"]
+        flags:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            pattern: "\\S"
+      allOf:
+        -
+          oneOf:
+            -
+              properties:
+                metric:
+                  const: "activity_steps"
+                unit:
+                  const: "steps"
+            -
+              properties:
+                metric:
+                  const: "sleep_minutes"
+                unit:
+                  const: "minutes"
+        -
+          oneOf:
+            -
+              properties:
+                status:
+                  const: "comparable"
+                observed_value:
+                  type: "number"
+                  minimum: 0
+                baseline:
+                  type: "number"
+                  minimum: 0
+                valid_prior_records:
+                  minimum: 7
+                missing_data:
+                  const: false
+            -
+              properties:
+                status:
+                  const: "insufficient_history"
+                observed_value:
+                  type: "number"
+                  minimum: 0
+                baseline:
+                  type: "null"
+                valid_prior_records:
+                  maximum: 6
+                missing_data:
+                  const: false
+            -
+              properties:
+                status:
+                  const: "unconfirmed"
+                observed_value:
+                  type: "null"
+                baseline:
+                  type: "null"
+                missing_data:
+                  const: true
+    TimelineEvent:
+      type: "object"
+      additionalProperties: false
+      description: "Return only events and referenced resources the caller may know about. Verify reference type, ownership and visibility before pagination. Null actor for system events. Preserve original identities privately. Omit events that cannot be shown safely with existing fields. Never leak restricted names, assignments, notes or record details through summaries, counts or cursors."
+      required:
+        - "family_id"
+        - "profile_id"
+        - "event_id"
+        - "actor_id"
+        - "event_type"
+        - "referenced_id"
+        - "created_at"
+        - "summary"
+        - "reference_type"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        event_id: {"$ref":"#/components/schemas/ResourceId"}
+        actor_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        event_type: {"$ref":"#/components/schemas/TimelineEventType"}
+        referenced_id: {"$ref":"#/components/schemas/ResourceId"}
+        created_at: {"$ref":"#/components/schemas/Instant"}
+        summary:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        reference_type:
+          type: "string"
+          enum: ["observation","environment","task","alert"]
+      oneOf:
+        -
+          properties:
+            event_type:
+              type: "string"
+              enum: ["observation_recorded"]
+            reference_type:
+              const: "observation"
+        -
+          properties:
+            event_type:
+              type: "string"
+              enum: ["environment_recorded"]
+            reference_type:
+              const: "environment"
+        -
+          properties:
+            event_type:
+              type: "string"
+              enum: ["task_unconfirmed","task_completed","task_skipped"]
+            reference_type:
+              const: "task"
+        -
+          properties:
+            event_type:
+              type: "string"
+              enum: ["alert_created","alert_acknowledged","alert_assigned","alert_resolved","alert_dismissed"]
+            reference_type:
+              const: "alert"
+    AlertStatus:
+      type: "string"
+      enum: ["new","acknowledged","assigned","resolved","dismissed"]
+    AlertReason:
+      type: "object"
+      additionalProperties: false
+      required: ["code","message","evidence"]
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        message:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        evidence:
+          type: "array"
+          items: {"$ref":"#/components/schemas/EvidenceReference"}
+          minItems: 1
+    AlertAction:
+      oneOf:
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["action","expected_version"]
+          properties:
+            action:
+              const: "acknowledge"
+            expected_version:
+              type: "integer"
+              minimum: 1
+            note:
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["action","expected_version","assigned_user_id"]
+          properties:
+            action:
+              const: "assign"
+            expected_version:
+              type: "integer"
+              minimum: 1
+            assigned_user_id: {"$ref":"#/components/schemas/Subject"}
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["action","expected_version","note"]
+          properties:
+            action:
+              const: "resolve"
+            expected_version:
+              type: "integer"
+              minimum: 1
+            note:
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["action","expected_version","note"]
+          properties:
+            action:
+              const: "dismiss"
+            expected_version:
+              type: "integer"
+              minimum: 1
+            note:
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+      description: "Resolve requires outcome note. Dismiss requires reason in note."
+    AlertActionHistoryEntry:
+      type: "object"
+      additionalProperties: false
+      description: "Assignment target applies only to assign. Other entries omit assigned_user_id or use null with assignee_redacted false. Required resolution outcome or dismissal reason is in note. Apply K02 identity policy."
+      required:
+        - "action"
+        - "actor_id"
+        - "performed_at"
+        - "resulting_status"
+        - "actor_redacted"
+        - "assignee_redacted"
+      properties:
+        action:
+          type: "string"
+          enum: ["acknowledge","assign","resolve","dismiss"]
+        actor_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        performed_at: {"$ref":"#/components/schemas/Instant"}
+        note:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        resulting_status: {"$ref":"#/components/schemas/AlertStatus"}
+        actor_redacted:
+          type: "boolean"
+          readOnly: true
+        assignee_redacted:
+          type: "boolean"
+          readOnly: true
+      allOf:
+        - {"$ref":"#/components/schemas/HumanActor"}
+        -
+          oneOf:
+            -
+              allOf:
+                -
+                  properties:
+                    action:
+                      const: "acknowledge"
+                    resulting_status:
+                      const: "acknowledged"
+                -
+                  properties:
+                    assigned_user_id:
+                      type: "null"
+                    assignee_redacted:
+                      const: false
+            -
+              allOf:
+                -
+                  properties:
+                    action:
+                      const: "assign"
+                    resulting_status:
+                      const: "assigned"
+                - {"$ref":"#/components/schemas/ExistingAssignment"}
+            -
+              required: ["note"]
+              allOf:
+                -
+                  properties:
+                    action:
+                      const: "resolve"
+                    resulting_status:
+                      const: "resolved"
+                -
+                  properties:
+                    assigned_user_id:
+                      type: "null"
+                    assignee_redacted:
+                      const: false
+            -
+              required: ["note"]
+              allOf:
+                -
+                  properties:
+                    action:
+                      const: "dismiss"
+                    resulting_status:
+                      const: "dismissed"
+                -
+                  properties:
+                    assigned_user_id:
+                      type: "null"
+                    assignee_redacted:
+                      const: false
+    AlertAssignment:
+      type: "object"
+      description: "Only dismissal after assignment retains an assignee. Preserve historical assignments on resolution and revocation."
+      oneOf:
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  enum: ["new","acknowledged"]
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  enum: ["assigned","resolved"]
+            - {"$ref":"#/components/schemas/ExistingAssignment"}
+        -
+          properties:
+            status:
+              const: "dismissed"
+      anyOf:
+        -
+          properties:
+            assigned_user_id:
+              type: "null"
+            assignee_redacted:
+              const: false
+        - {"$ref":"#/components/schemas/ExistingAssignment"}
+    AlertSummary:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "family_id"
+        - "profile_id"
+        - "alert_id"
+        - "type"
+        - "priority"
+        - "status"
+        - "reasons"
+        - "suggested_action"
+        - "assigned_user_id"
+        - "created_at"
+        - "updated_at"
+        - "version"
+        - "assignee_redacted"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        alert_id: {"$ref":"#/components/schemas/ResourceId"}
+        type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        priority:
+          type: "string"
+          enum: ["review","follow_up"]
+        status: {"$ref":"#/components/schemas/AlertStatus"}
+        reasons:
+          type: "array"
+          items: {"$ref":"#/components/schemas/AlertReason"}
+          minItems: 1
+        suggested_action:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        created_at: {"$ref":"#/components/schemas/Instant"}
+        updated_at: {"$ref":"#/components/schemas/Instant"}
+        version:
+          type: "integer"
+          minimum: 1
+        assignee_redacted:
+          type: "boolean"
+          readOnly: true
+      allOf:
+        - {"$ref":"#/components/schemas/AlertAssignment"}
+    AlertDetail:
+      type: "object"
+      additionalProperties: false
+      description: "Only authorized reasons, evidence and follow-up history. Keep grouping keys and processing metadata private. Priority is operational only."
+      required:
+        - "family_id"
+        - "profile_id"
+        - "alert_id"
+        - "type"
+        - "priority"
+        - "status"
+        - "reasons"
+        - "suggested_action"
+        - "assigned_user_id"
+        - "created_at"
+        - "updated_at"
+        - "version"
+        - "history"
+        - "assignee_redacted"
+      properties:
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        alert_id: {"$ref":"#/components/schemas/ResourceId"}
+        type:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        priority:
+          type: "string"
+          enum: ["review","follow_up"]
+        status: {"$ref":"#/components/schemas/AlertStatus"}
+        reasons:
+          type: "array"
+          items: {"$ref":"#/components/schemas/AlertReason"}
+          minItems: 1
+        suggested_action:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        assigned_user_id:
+          anyOf:
+            - {"$ref":"#/components/schemas/Subject"}
+            -
+              type: "null"
+        created_at: {"$ref":"#/components/schemas/Instant"}
+        updated_at: {"$ref":"#/components/schemas/Instant"}
+        version:
+          type: "integer"
+          minimum: 1
+        history:
+          type: "array"
+          items: {"$ref":"#/components/schemas/AlertActionHistoryEntry"}
+        assignee_redacted:
+          type: "boolean"
+          readOnly: true
+      allOf:
+        - {"$ref":"#/components/schemas/AlertAssignment"}
+        -
+          if:
+            properties:
+              assignee_redacted:
+                const: true
+          then:
+            properties:
+              history:
+                contains:
+                  properties:
+                    action:
+                      const: "assign"
+                    assignee_redacted:
+                      const: true
+          else:
+            properties:
+              history:
+                not:
+                  contains:
+                    properties:
+                      action:
+                        const: "assign"
+                      assignee_redacted:
+                        const: true
+      oneOf:
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "new"
+                history:
+                  maxItems: 0
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "acknowledged"
+                history:
+                  minItems: 1
+                  maxItems: 1
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "acknowledge"
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "assigned"
+                history:
+                  minItems: 2
+                  maxItems: 2
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "acknowledge"
+                    -
+                      properties:
+                        action:
+                          const: "assign"
+            - {"$ref":"#/components/schemas/ExistingAssignment"}
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "resolved"
+                history:
+                  minItems: 3
+                  maxItems: 3
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "acknowledge"
+                    -
+                      properties:
+                        action:
+                          const: "assign"
+                    -
+                      properties:
+                        action:
+                          const: "resolve"
+            - {"$ref":"#/components/schemas/ExistingAssignment"}
+            - if:
+                properties:
+                  assignee_redacted: {const: true}
+              then:
+                properties:
+                  history:
+                    prefixItems:
+                      - {}
+                      - {}
+                      - properties:
+                          actor_redacted: {const: true}
+                          actor_id: {type: "null"}
+              else:
+                properties:
+                  history:
+                    prefixItems:
+                      - {}
+                      - {}
+                      - properties:
+                          actor_redacted: {const: false}
+                          actor_id: {$ref: '#/components/schemas/Subject'}
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "dismissed"
+                history:
+                  minItems: 1
+                  maxItems: 1
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "dismiss"
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "dismissed"
+                history:
+                  minItems: 2
+                  maxItems: 2
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "acknowledge"
+                    -
+                      properties:
+                        action:
+                          const: "dismiss"
+            -
+              properties:
+                assigned_user_id:
+                  type: "null"
+                assignee_redacted:
+                  const: false
+        -
+          allOf:
+            -
+              properties:
+                status:
+                  const: "dismissed"
+                history:
+                  minItems: 3
+                  maxItems: 3
+                  prefixItems:
+                    -
+                      properties:
+                        action:
+                          const: "acknowledge"
+                    -
+                      properties:
+                        action:
+                          const: "assign"
+                    -
+                      properties:
+                        action:
+                          const: "dismiss"
+            - {"$ref":"#/components/schemas/ExistingAssignment"}
+    AssistantRequest:
+      type: "object"
+      additionalProperties: false
+      required: ["message"]
+      properties:
+        message:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+        profile_id: {"$ref":"#/components/schemas/ResourceId"}
+        language:
+          type: "string"
+          minLength: 1
+          pattern: "\\S"
+    AssistantResponse:
+      type: "object"
+      additionalProperties: false
+      required: ["status","answer","source","references","limitations"]
+      properties:
+        status:
+          type: "string"
+          enum: ["answered","insufficient_information","refused","unavailable"]
+        answer:
+          anyOf:
+            -
+              type: "string"
+              minLength: 1
+              pattern: "\\S"
+            -
+              type: "null"
+        source:
+          anyOf:
+            -
+              type: "string"
+              enum: ["bedrock","local_fallback"]
+            -
+              type: "null"
+        references:
+          type: "array"
+          items: {"$ref":"#/components/schemas/EvidenceReference"}
+        limitations:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            pattern: "\\S"
+      if:
+        properties:
+          status:
+            const: "answered"
+      then:
+        properties:
+          answer:
+            type: "string"
+            minLength: 1
+            pattern: "\\S"
+          source:
+            type: "string"
+            enum: ["bedrock","local_fallback"]
+      description: "HTTP 200 for all four states. Only answered carries a substantive answer and actual generator. Cite authorized records only when used. For non-answers give a safe explanation in limitations without revealing restricted information. Missing information never implies inactivity."
+      else:
+        properties:
+          answer:
+            type: "null"
+          source:
+            type: "null"
+          references:
+            maxItems: 0
+          limitations:
+            minItems: 1
+    DemoSummary:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "session_id"
+        - "family_id"
+        - "owner_user_id"
+        - "expires_at"
+        - "revision"
+        - "can_simulate"
+        - "can_reset"
+      properties:
+        session_id: {"$ref":"#/components/schemas/ResourceId"}
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        owner_user_id: {"$ref":"#/components/schemas/Subject"}
+        expires_at: {"$ref":"#/components/schemas/Instant"}
+        revision:
+          type: "integer"
+          minimum: 1
+        can_simulate:
+          type: "boolean"
+          readOnly: true
+          description: "True only for a currently entitled active participant."
+        can_reset:
+          type: "boolean"
+          readOnly: true
+          description: "True only for the currently authorized active owner."
+      description: "Current participant view. Calculate both flags for this caller from current authorization, expiry and revision. Never infer admin rights. Recheck independently for each mutation and before replay."
+    DemoSession:
+      type: "object"
+      additionalProperties: false
+      description: "Server provisions Rahul (remote_member and owner) and Meera (caregiver). Ownership confers no additional care permissions. Calculate both flags for this caller from current authorization, expiry and revision. Never infer admin rights. Recheck independently for each mutation and before replay."
+      required:
+        - "session_id"
+        - "family_id"
+        - "owner_user_id"
+        - "expires_at"
+        - "revision"
+        - "permitted_participants"
+        - "can_simulate"
+        - "can_reset"
+      properties:
+        session_id: {"$ref":"#/components/schemas/ResourceId"}
+        family_id: {"$ref":"#/components/schemas/ResourceId"}
+        owner_user_id: {"$ref":"#/components/schemas/Subject"}
+        expires_at: {"$ref":"#/components/schemas/Instant"}
+        revision:
+          type: "integer"
+          minimum: 1
+        permitted_participants:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Subject"}
+          uniqueItems: true
+          minItems: 2
+          maxItems: 2
+        can_simulate:
+          type: "boolean"
+          readOnly: true
+          description: "True only for a currently entitled active participant."
+        can_reset:
+          type: "boolean"
+          readOnly: true
+          description: "True only for the currently authorized active owner."
+    Scenario:
+      type: "string"
+      enum: ["normal_routine","unconfirmed_check_in","winter_routine_deviation","infant_care_routine"]
+    Simulate:
+      type: "object"
+      additionalProperties: false
+      required: ["scenario","expected_revision"]
+      properties:
+        scenario: {"$ref":"#/components/schemas/Scenario"}
+        expected_revision:
+          type: "integer"
+          minimum: 1
+    SimulationResult:
+      type: "object"
+      additionalProperties: false
+      description: "Only references to actual authorized results, possibly empty."
+      required: ["session_id","revision","scenario","evidence"]
+      properties:
+        session_id: {"$ref":"#/components/schemas/ResourceId"}
+        revision:
+          type: "integer"
+          minimum: 1
+        scenario: {"$ref":"#/components/schemas/Scenario"}
+        evidence:
+          type: "array"
+          items: {"$ref":"#/components/schemas/EvidenceReference"}
+    Reset:
+      type: "object"
+      additionalProperties: false
+      required: ["expected_revision"]
+      properties:
+        expected_revision:
+          type: "integer"
+          minimum: 1
+    Cursor:
+      type: "string"
+      minLength: 1
+      pattern: "\\S"
+      description: "Opaque continuation bound to authorized scope, filters and order."
+    FamilyPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Family"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    MembershipPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        pending_restorations:
+          type: array
+          readOnly: true
+          items: {$ref: '#/components/schemas/PendingRestoration'}
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Membership"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    CareProfilePage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {$ref: '#/components/schemas/CareProfile', not: {required: [pending_restorations]}}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    RoutinePage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Routine"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    TaskOccurrencePage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/TaskOccurrence"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    ObservationPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Observation"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    EnvironmentReadingPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/EnvironmentReading"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    TimelineEventPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/TimelineEvent"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+    AlertSummaryPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","next_cursor","actionable_count"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/AlertSummary"}
+        next_cursor:
+          anyOf:
+            - {"$ref":"#/components/schemas/Cursor"}
+            -
+              type: "null"
+        actionable_count:
+          type: "integer"
+          minimum: 0
+          description: "Current total of visible open alerts with a permitted next action within the authorized family/profile scope, independent of page size, cursor, historical date range and list status filter."
+    Insights:
+      type: "object"
+      additionalProperties: false
+      description: "Bounded comparison summary per supported metric, not a history page."
+      required: ["items"]
+      properties:
+        items:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Insight"}
