@@ -12,12 +12,12 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from time import time
-from typing import Annotated, Never
+from typing import Annotated, Literal, Never
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import Field, TypeAdapter, ValidationError, field_validator
+from pydantic import Field, StringConstraints, TypeAdapter, ValidationError, field_validator
 
 from ..core.exceptions import APIError, ErrorCode
 from ..core.permissions import ProfileAccess, ProfilePolicy, require_admin, require_membership
@@ -28,7 +28,8 @@ from ..repositories.base import (
 )
 from ..schemas import (
     APIModel, Consent, DemoSummary, Family, Me, Membership, NonBlank, Permission, Permissions,
-    ProfileGrant, ProfileType, ResourceId, SharingLimit, Subject, Timezone, User,
+    Instant, ObservationType, ProfileGrant, ProfileType, ResourceId, SharingLimit, Subject,
+    Timezone, User,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -70,6 +71,78 @@ class _Profile(ProfilePolicy):
     profile_type: ProfileType
     timezone: Timezone
     contact: NonBlank | None = None
+
+
+class _ManualObservation(APIModel):
+    occurred_at: Instant
+    source: Literal["manual"]
+
+
+class ActivitySteps(_ManualObservation):
+    observation_type: Literal["activity_steps"]
+    value: int = Field(ge=0)
+    unit: Literal["steps"]
+
+
+class SleepMinutes(_ManualObservation):
+    observation_type: Literal["sleep_minutes"]
+    value: int = Field(ge=0)
+    unit: Literal["minutes"]
+
+
+class FeedingMl(_ManualObservation):
+    observation_type: Literal["feeding_ml"]
+    value: float = Field(gt=0, allow_inf_nan=False)
+    unit: Literal["ml"]
+
+
+class RecordedEvent(_ManualObservation):
+    observation_type: Literal["check_in", "feeding_event", "diaper_change"]
+    value: Literal[True]
+    unit: None
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def require_true(cls, value):
+        if value is not True:
+            raise ValueError("An event requires true")
+        return value
+
+
+class CaregiverNote(_ManualObservation):
+    observation_type: Literal["caregiver_note"]
+    value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    unit: None
+
+
+ObservationCreate = Annotated[
+    ActivitySteps | SleepMinutes | FeedingMl | RecordedEvent | CaregiverNote,
+    Field(discriminator="observation_type"),
+]
+_OBSERVATION = TypeAdapter(ObservationCreate)
+_INSTANT = TypeAdapter(Instant)
+_PROFILE_TYPES = {
+    "activity_steps": "elderly", "check_in": "elderly",
+    "feeding_ml": "baby", "feeding_event": "baby", "diaper_change": "baby",
+}
+
+
+def _instant_key(value: Instant) -> str:
+    # Preserve sub-microsecond precision and compare equivalent UTC fractions equally.
+    raw = _INSTANT.validate_python(value)[:-1].upper()
+    return raw.rstrip("0").rstrip(".") if "." in raw else raw
+
+
+def _check_window(start_at, end_at):
+    start = _instant_key(start_at) if start_at is not None else None
+    end = _instant_key(end_at) if end_at is not None else None
+    if start is not None and end is not None and start >= end:
+        _invalid()
+
+
+def _history_key(stamp, rid):
+    # A separator below '.' sorts whole seconds before their fractional parts.
+    return _instant_key(stamp) + "!" + rid
 
 
 class RoutineCreate(APIModel):
@@ -817,6 +890,144 @@ class CareService:
         access = _access(actor, member, profile)
         access.require_resource(scope.family_id, pid)
         return access
+
+    def create_observation(
+        self, actor, family_id, profile_id, body: Document, *, idempotency_key, revision=None,
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("observation.create")
+            access.require("observation.read")
+            _check_revision(scope, revision)
+            if idempotency_key is None:
+                raise APIError(ErrorCode.IDEMPOTENCY_KEY_REQUIRED)
+            key = ReplayKey(actor=actor.subject, operation="createObservation",
+                            key=idempotency_key, scope=scope, target_id=profile_id)
+            fields = _OBSERVATION.validate_python(body).model_dump()
+            payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
+            fingerprint = hashlib.sha256(payload.encode()).hexdigest()
+            previous = tx.get_replay(key)
+            if previous:
+                if previous.fingerprint != fingerprint:
+                    raise APIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                if previous.status is None:
+                    raise APIError(ErrorCode.IDEMPOTENCY_IN_PROGRESS)
+                saved = _get(tx, _key(scope, "observation", previous.body["observation_id"],
+                                      profile_id))
+                if saved.data != previous.body:
+                    _missing()
+                return previous.body
+
+            now = _now()
+            stamp = _utc(now)
+            required = _PROFILE_TYPES.get(fields["observation_type"])
+            if required and required != access.profile.profile_type:
+                _invalid()
+            if _instant_key(fields["occurred_at"]) > _instant_key(stamp):
+                _invalid()
+            oid, event = str(uuid4()), str(uuid4())
+            result = fields | {
+                "family_id": family_id, "profile_id": profile_id, "observation_id": oid,
+                "recorded_by": actor.subject, "created_at": stamp,
+            }
+            tx.put(_key(scope, "observation", oid, profile_id), result, expected_token=None)
+            tx.put(_key(scope, "timeline", event, profile_id), {
+                "event_id": event, "family_id": family_id, "profile_id": profile_id,
+                "actor_id": actor.subject, "event_type": "observation_recorded",
+                "reference_type": "observation", "referenced_id": oid,
+                "created_at": stamp, "summary": "Observation recorded.",
+            }, expected_token=None)
+            _audit(tx, scope, actor, "createObservation", oid)
+            tx.put_replay(key, Replay(fingerprint=fingerprint, status=201, body=result,
+                                      expires_at=_utc(now + timedelta(days=1))))
+            return result
+
+    def list_observations(
+        self, actor, family_id, profile_id, page: Query, *, observation_type=None,
+        start_at=None, end_at=None,
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("observation.read")
+            _check_window(start_at, end_at)
+            if observation_type is not None:
+                TypeAdapter(ObservationType).validate_python(observation_type)
+
+            def visible():
+                for row in _rows(tx.list_records, scope, "observation", profile_id=profile_id,
+                                 start_at=start_at, end_at=end_at):
+                    data = row.data
+                    access.require_resource(data["family_id"], data["profile_id"])
+                    if observation_type is None or data["observation_type"] == observation_type:
+                        yield _history_key(data["occurred_at"], row.key.record_id), data
+
+            filters = ["observations", profile_id, observation_type, start_at, end_at]
+            return self._page(actor, scope, filters, page, visible(), descending=True)
+
+    @staticmethod
+    def _timeline_view(tx, scope, access, row):
+        # Reconstruct summaries from authorized references, never stored free text.
+        event = row.data
+        pid = row.key.profile_id
+        kind, rid = event["reference_type"], event["referenced_id"]
+        if (event["family_id"] != scope.family_id or event["profile_id"] != pid
+                or event["event_id"] != row.key.record_id):
+            return None
+        if kind not in ("observation", "task") or not access.allows(kind + ".read"):
+            return None
+        ref = tx.get(_key(scope, kind, rid, pid))
+        if ref is None:
+            return None
+        data = ref.data
+        if (data["family_id"] != scope.family_id or data["profile_id"] != pid
+                or data[kind + "_id"] != rid):
+            return None
+        if kind == "observation":
+            if (event["event_type"] != "observation_recorded"
+                    or event["actor_id"] != data["recorded_by"]
+                    or event["created_at"] != data["created_at"]):
+                return None
+            summary = "Observation recorded."
+        else:
+            task = _task_view(access, data)
+            if task is None:
+                return None
+            # No actor-redaction field exists on timeline events. Omit hidden actors.
+            for entry in task["history"]:
+                status = entry["resulting_status"]
+                if (not entry["actor_redacted"] and entry["actor_id"] == event["actor_id"]
+                        and entry["performed_at"] == event["created_at"]
+                        and event["event_type"] == "task_" + status):
+                    summary = f"Task {status}."
+                    break
+            else:
+                return None
+        return {name: event[name] for name in (
+            "family_id", "profile_id", "event_id", "actor_id", "event_type",
+            "referenced_id", "created_at", "reference_type",
+        )} | {"summary": summary}
+
+    def list_timeline(
+        self, actor, family_id, page: Query, *, profile_id=None, start_at=None, end_at=None,
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            _check_window(start_at, end_at)
+            profiles = {}
+
+            def visible():
+                for row in _rows(tx.list_records, scope, "timeline", profile_id=profile_id,
+                                 start_at=start_at, end_at=end_at):
+                    pid = row.key.profile_id
+                    if pid not in profiles:
+                        profiles[pid] = self._profile_access(tx, scope, member, actor, pid)
+                    access = profiles[pid]
+                    if access.allows("timeline.read"):
+                        event = self._timeline_view(tx, scope, access, row)
+                        if event is not None:
+                            yield _history_key(event["created_at"], row.key.record_id), event
+
+            filters = ["timeline", profile_id, start_at, end_at]
+            return self._page(actor, scope, filters, page, visible(), descending=True)
 
     def list_routines(self, actor, family_id, profile_id, page: Query) -> Document:
         with self._family(actor, family_id) as (tx, scope, member, _):
