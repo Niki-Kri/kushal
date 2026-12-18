@@ -31,6 +31,7 @@ from ..schemas import (
     Instant, ObservationType, ProfileGrant, ProfileType, ResourceId, SharingLimit, Subject,
     Timezone, User,
 )
+from .weather import EnvironmentReading, LocationScope, WeatherService
 
 _LOG = logging.getLogger(__name__)
 
@@ -396,11 +397,13 @@ class CareService:
         account: Callable[[Subject], Account | None],
         *,
         demo_enabled: bool = False,
+        weather: WeatherService | None = None,
         provision_profile: Callable[[Principal, FamilyScope, Document], ProfileAuthority | None] | None = None,
     ):
         self.repository = repository
         self.account = account
         self.demo_enabled = demo_enabled
+        self.weather = weather if weather is not None else WeatherService()
         self.provision_profile = provision_profile
         self._cursors = Fernet(Fernet.generate_key())
 
@@ -964,8 +967,60 @@ class CareService:
             filters = ["observations", profile_id, observation_type, start_at, end_at]
             return self._page(actor, scope, filters, page, visible(), descending=True)
 
-    @staticmethod
-    def _timeline_view(tx, scope, access, row):
+    def create_reading(
+        self, actor, family_id, profile_id, body: Document, *, revision=None,
+    ) -> EnvironmentReading:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("environment.create")
+            _check_revision(scope, revision)
+            now = _now()
+            reading = self.weather.manual_reading(scope, access, body, now=now)
+            rid, event = reading["reading_id"], str(uuid4())
+            # Freshness changes over time. Persist the measurement and private provenance.
+            stored = {k: v for k, v in reading.items() if k != "freshness"}
+            stored.update(recorded_by=actor.subject, created_at=_utc(now))
+            tx.put(_key(scope, "environment", rid, profile_id), stored, expected_token=None)
+            tx.put(_key(scope, "timeline", event, profile_id), {
+                "event_id": event, "family_id": family_id, "profile_id": profile_id,
+                "actor_id": actor.subject, "event_type": "environment_recorded",
+                "reference_type": "environment", "referenced_id": rid,
+                "created_at": stored["created_at"], "summary": "Indoor reading recorded.",
+            }, expected_token=None)
+            _audit(tx, scope, actor, "createReading", rid)
+            return reading
+
+    def list_readings(
+        self, actor, family_id, profile_id, page: Query, *, location_scope: LocationScope | None = None,
+        start_at=None, end_at=None,
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("environment.read")
+            _check_window(start_at, end_at)
+            if location_scope is not None:
+                TypeAdapter(LocationScope).validate_python(location_scope)
+            now = _now()
+
+            def visible():
+                for row in _rows(tx.list_records, scope, "environment", profile_id=profile_id,
+                                 start_at=start_at, end_at=end_at):
+                    reading = self.weather.reading_view(scope, access, row, now=now)
+                    if reading is None:
+                        continue
+                    if location_scope is None or reading["location_scope"] == location_scope:
+                        yield _history_key(reading["observed_at"], row.key.record_id), reading
+
+            filters = ["environment", profile_id, location_scope, start_at, end_at]
+            return self._page(actor, scope, filters, page, visible(), descending=True)
+
+    def get_weather(self, actor, family_id, profile_id) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            rows = _rows(tx.list_records, scope, "environment", profile_id=profile_id)
+            return self.weather.get_weather(scope, access, rows, now=_now())
+
+    def _timeline_view(self, tx, scope, access, row, now):
         # Reconstruct summaries from authorized references, never stored free text.
         event = row.data
         pid = row.key.profile_id
@@ -973,16 +1028,30 @@ class CareService:
         if (event["family_id"] != scope.family_id or event["profile_id"] != pid
                 or event["event_id"] != row.key.record_id):
             return None
-        if kind not in ("observation", "task") or not access.allows(kind + ".read"):
+        if kind not in ("observation", "environment", "task") or not access.allows(kind + ".read"):
             return None
         ref = tx.get(_key(scope, kind, rid, pid))
         if ref is None:
             return None
         data = ref.data
-        if (data["family_id"] != scope.family_id or data["profile_id"] != pid
-                or data[kind + "_id"] != rid):
+        id_field = "reading_id" if kind == "environment" else kind + "_id"
+        if (data.get("family_id") != scope.family_id or data.get("profile_id") != pid
+                or data.get(id_field) != rid):
             return None
-        if kind == "observation":
+        if kind == "environment":
+            reading = self.weather.reading_view(scope, access, ref, now=now)
+            if (reading is None or event["event_type"] != "environment_recorded"
+                    or event["created_at"] != data.get("created_at")
+                    or event["actor_id"] != data.get("recorded_by")):
+                return None
+            # Timeline has no redaction field and a null actor denotes a system event.
+            if event["actor_id"] not in (None, access.principal.subject):
+                return None
+            if reading["source"] == "manual" and event["actor_id"] is None:
+                return None
+            label = {"manual": "Indoor", "provider": "Outdoor", "simulated": "Simulated"}
+            summary = f"{label[reading['source']]} reading recorded."
+        elif kind == "observation":
             if (event["event_type"] != "observation_recorded"
                     or event["actor_id"] != data["recorded_by"]
                     or event["created_at"] != data["created_at"]):
@@ -1012,6 +1081,7 @@ class CareService:
     ) -> Document:
         with self._family(actor, family_id) as (tx, scope, member, _):
             _check_window(start_at, end_at)
+            now = _now()
             profiles = {}
 
             def visible():
@@ -1022,7 +1092,7 @@ class CareService:
                         profiles[pid] = self._profile_access(tx, scope, member, actor, pid)
                     access = profiles[pid]
                     if access.allows("timeline.read"):
-                        event = self._timeline_view(tx, scope, access, row)
+                        event = self._timeline_view(tx, scope, access, row, now)
                         if event is not None:
                             yield _history_key(event["created_at"], row.key.record_id), event
 
