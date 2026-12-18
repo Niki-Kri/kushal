@@ -1,0 +1,37 @@
+# Kushal runtime dependencies for Python 3.12
+
+# REST API, local server and environment configuration
+fastapi==0.168.3
+uvicorn==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+
+# Cognito JWT signature verification and IANA time zones on Windows
+PyJWT[crypto]==2.15.1
+tzdata==2026.6
+
+# AWS service clients and Lambda ASGI adapter
+boto3==1.45.3
+mangum==0.22.0
+
+# Transitive dependencies resolved with pip
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+botocore==1.45.3
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.1
+h11==0.16.0
+idna==3.22
+jmespath==1.1.0
+opentelemetry-api==1.46.2
+pycparser==3.12
+pydantic-core==2.50.5
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+s3transfer==0.19.4
+starlette==1.10.0
+typing-inspection==0.4.5
+typing-extensions==4.16.0
+urllib3==2.8.1
