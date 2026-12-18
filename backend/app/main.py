@@ -8,7 +8,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 
-from .api import families, me, profiles
+from .api import families, me, profiles, routines, tasks
 from .config import Settings, get_settings
 from .core.exceptions import APIError, ErrorCode, register_exception_handlers
 from .repositories.sqlite import SQLiteRepository
@@ -66,6 +66,8 @@ async def get_health(request: Request) -> Health:
 api.include_router(me.router)
 api.include_router(families.router)
 api.include_router(profiles.router)
+api.include_router(routines.router)
+api.include_router(tasks.router)
 
 
 def create_app() -> FastAPI:

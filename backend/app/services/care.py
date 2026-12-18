@@ -1,31 +1,33 @@
-"""Transactional account, family, membership and profile services for API v1.
+"""Transactional account, family, profile and scheduling services for API v1.
 
 Account provisioning is a trusted server dependency. Never populate Account or
 ProfileAuthority from request data. Only public projections leave this service.
 """
 
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from time import time
-from typing import Never
+from typing import Annotated, Never
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 from ..core.exceptions import APIError, ErrorCode
 from ..core.permissions import ProfileAccess, ProfilePolicy, require_admin, require_membership
 from ..core.security import Principal
 from ..repositories.base import (
-    Document, FamilyScope, Query, Record, RecordKey, Repository, RepositoryError,
+    Document, FamilyScope, Query, Record, RecordKey, Replay, ReplayKey, Repository, RepositoryError,
     Transaction, WriteConflict,
 )
 from ..schemas import (
-    Consent, DemoSummary, Family, Me, Membership, NonBlank, Permission, Permissions,
+    APIModel, Consent, DemoSummary, Family, Me, Membership, NonBlank, Permission, Permissions,
     ProfileGrant, ProfileType, ResourceId, SharingLimit, Subject, Timezone, User,
 )
 
@@ -68,6 +70,173 @@ class _Profile(ProfilePolicy):
     profile_type: ProfileType
     timezone: Timezone
     contact: NonBlank | None = None
+
+
+class RoutineCreate(APIModel):
+    routine_type: NonBlank
+    title: NonBlank
+    local_time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    weekdays: list[Annotated[int, Field(ge=1, le=7)]] = Field(
+        min_length=1, max_length=7, json_schema_extra={"uniqueItems": True}
+    )
+    timezone: Timezone
+    grace_minutes: int = Field(ge=0)
+    assigned_user_id: Subject | None
+
+    @field_validator("weekdays")
+    @classmethod
+    def unique_days(cls, days: list[int]) -> list[int]:
+        if len(set(days)) != len(days):
+            raise ValueError("Duplicate weekday")
+        return days
+
+
+class Routine(RoutineCreate):
+    family_id: ResourceId
+    profile_id: ResourceId
+    routine_id: ResourceId
+    active: bool
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _routine(data: Document) -> Routine:
+    return Routine.model_validate({k: data[k] for k in Routine.model_fields})
+
+
+def _slots(routine: Routine, after: datetime, through: date) -> Iterator[datetime]:
+    """One occurrence per ISO weekday. Skip DST gaps, use the first fold."""
+    zone = ZoneInfo(routine.timezone)
+    day = after.astimezone(zone).date()
+    hour, minute = map(int, routine.local_time.split(":"))
+    while day <= through:
+        if day.isoweekday() in routine.weekdays:
+            local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+            due = local.astimezone(UTC)
+            if due > after and due.astimezone(zone) == local:
+                yield due
+        if day == through:
+            break
+        day += timedelta(days=1)
+
+
+def _reconcile(tx, scope, routine, after, through, *, editing=False):
+    """Materialize a bounded window and preserve every equivalent snapshot."""
+    pid = routine.profile_id
+    wanted = set(_slots(routine, after, through)) if routine.active else set()
+    snapshot = {
+        "routine_summary": {"title": routine.title, "routine_type": routine.routine_type},
+        "assigned_user_id": routine.assigned_user_id,
+        "grace_minutes": routine.grace_minutes,
+    }
+    for row in _rows(tx.list_records, scope, "task", profile_id=pid, start_at=_utc(after)):
+        task = row.data
+        if task["routine_id"] != routine.routine_id or task.get("superseded"):
+            continue
+        due = datetime.fromisoformat(task["due_at"])
+        if due <= after:
+            continue
+        equivalent = due in wanted and all(task[k] == v for k, v in snapshot.items())
+        if editing and task["status"] == "pending" and not equivalent:
+            tx.put(row.key, task | {"superseded": True}, expected_token=row.token)
+        else:
+            wanted.discard(due)
+    for due in sorted(wanted):
+        tid = str(uuid4())
+        tx.put(_key(scope, "task", tid, pid), {
+            **snapshot, "task_id": tid, "routine_id": routine.routine_id,
+            "family_id": scope.family_id, "profile_id": pid, "due_at": _utc(due),
+            "status": "pending", "version": 1, "completed_at": None,
+            "completed_by": None, "history": [],
+        }, expected_token=None)
+    return len(wanted)
+
+
+def _reschedule(tx, row, routine, cutoff):
+    # Rebuild only the existing scheduler horizon. Never generate on a GET.
+    data = row.data | routine.model_dump() | {"starts_after": _utc(cutoff)}
+    if data.get("through"):
+        _reconcile(tx, row.key.scope, routine, cutoff, date.fromisoformat(data["through"]),
+                   editing=True)
+    tx.put(row.key, data, expected_token=row.token)
+
+
+def _task_transition(tx, row, action, now, actor=None, note=None):
+    task = row.data
+    status = {"complete": "completed", "skip": "skipped", "unconfirmed": "unconfirmed"}[action]
+    stamp = _utc(now)
+    subject = actor.subject if actor else None
+    entry = {"action": action, "actor_id": subject, "actor_redacted": False,
+             "performed_at": stamp, "resulting_status": status}
+    if note is not None:
+        entry["note"] = note
+    updated = task | {
+        "status": status, "history": [*task["history"], entry],
+        "version": task["version"] + 1,
+    }
+    if action == "complete":
+        updated.update(completed_at=stamp, completed_by=subject)
+    tx.put(row.key, updated, expected_token=row.token)
+    event = str(uuid4())
+    tx.put(_key(row.key.scope, "timeline", event, row.key.profile_id), {
+        "event_id": event, "family_id": task["family_id"], "profile_id": task["profile_id"],
+        "actor_id": subject, "event_type": "task_" + status, "reference_type": "task",
+        "referenced_id": task["task_id"], "created_at": stamp,
+        "summary": f"Task {status}.",
+    }, expected_token=None)
+    return updated
+
+
+def _task_view(access, task):
+    """Project a stored snapshot without exposing private flags or other actors."""
+    access.require_resource(task["family_id"], task["profile_id"])
+    if not access.allows("task.read") or task.get("superseded"):
+        return None
+    if task["status"] == "completed":
+        history = task["history"]
+        if (
+            not history or history[-1]["action"] != "complete"
+            or history[-1]["actor_id"] != task["completed_by"]
+            or history[-1]["performed_at"] != task["completed_at"]
+        ):
+            return None
+    result = {k: task[k] for k in (
+        "family_id", "profile_id", "task_id", "routine_id", "due_at", "status",
+        "completed_at", "routine_summary", "version",
+    )}
+    subject = access.principal.subject
+    for name, flag in (("assigned_user_id", "assignee_redacted"),
+                       ("completed_by", "completion_actor_redacted")):
+        hidden = task[name] is not None and task[name] != subject
+        result[name] = None if hidden else task[name]
+        result[flag] = hidden
+    history = []
+    for entry in task["history"]:
+        if entry["actor_id"] not in (None, subject):
+            if "note" in entry:
+                # A required free-text note may identify the hidden actor.
+                return None
+            entry = entry | {"actor_id": None, "actor_redacted": True}
+        history.append(entry)
+    result["history"] = history
+    actionable = task["status"] in ("pending", "unconfirmed")
+    for action in ("complete", "skip"):
+        result["can_" + action] = actionable and access.allows(
+            "task." + action, assigned_user_id=task["assigned_user_id"]
+        )
+    return result
+
+
+def _check_revision(scope, revision):
+    if scope.demo:
+        if revision is None:
+            raise APIError(ErrorCode.DEMO_REVISION_REQUIRED)
+        if type(revision) is not int or revision < 1:
+            _invalid()
+        if revision != scope.demo.revision:
+            raise APIError(ErrorCode.STALE_DEMO_REVISION)
 
 
 def _utc(value: datetime) -> str:
@@ -207,17 +376,12 @@ class CareService:
                 _missing()
             if admin:
                 require_admin(actor, family_id, member)
-            if write and scope.demo:
-                if revision is None:
-                    raise APIError(ErrorCode.DEMO_REVISION_REQUIRED)
-                if type(revision) is not int or revision < 1:
-                    _invalid()
-                if revision != scope.demo.revision:
-                    raise APIError(ErrorCode.STALE_DEMO_REVISION)
+            if write:
+                _check_revision(scope, revision)
             family = _get(tx, _key(scope, "family", family_id))
             yield tx, scope, member, family
 
-    def _page(self, actor, scope, kind, query, visible, *, demo_scopes=None):
+    def _page(self, actor, scope, kind, query, visible, *, demo_scopes=None, descending=False):
         # Paginate *after* filtering. Bind the opaque continuation to the last
         # visible ID, caller, operation, family, revision and page size.
         binding = [actor.subject, scope.model_dump() if scope else demo_scopes, kind, query.limit]
@@ -231,7 +395,7 @@ class CareService:
                 raise APIError(ErrorCode.INVALID_CURSOR)
         items, cursor, last = [], None, None
         for rid, item in visible:
-            if after is not None and rid <= after:
+            if after is not None and (rid >= after if descending else rid <= after):
                 continue
             if len(items) == query.limit:
                 cursor = self._cursors.encrypt(json.dumps([binding, last]).encode()).decode()
@@ -483,6 +647,13 @@ class CareService:
                 access.require("profile.update")
                 updated = _Profile.model_validate(row.data | body)
             tx.put(row.key, updated.model_dump(), expected_token=row.token)
+            if updated.timezone != profile.timezone:
+                cutoff = _now()
+                for stored in _rows(tx.list_records, scope, "routine", profile_id=profile_id):
+                    routine = _routine(stored.data)
+                    if routine.active:
+                        routine.timezone = updated.timezone
+                        _reschedule(tx, stored, routine, cutoff)
             self._invalidate(tx, scope, profile_id)
             _audit(tx, scope, actor, "updateProfile", profile_id)
 
@@ -639,3 +810,208 @@ class CareService:
         tx.put(row.key, row.data | {"state": "consumed"}, expected_token=row.token)
         _audit(tx, scope, actor, "applyRestoration", aid)
         return target
+
+    def _profile_access(self, tx, scope, member, actor, pid):
+        row = _get(tx, _key(scope, "profile", pid, pid))
+        profile = _Profile.model_validate(row.data)
+        access = _access(actor, member, profile)
+        access.require_resource(scope.family_id, pid)
+        return access
+
+    def list_routines(self, actor, family_id, profile_id, page: Query) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("routine.read")
+            visible = (
+                (row.key.record_id, _routine(row.data).model_dump())
+                for row in _rows(tx.list_records, scope, "routine", profile_id=profile_id)
+            )
+            return self._page(actor, scope, ["routines", profile_id], page, visible)
+
+    def _validate_schedule(self, tx, scope, access, routine):
+        if routine.timezone != access.profile.timezone:
+            _invalid()
+        if routine.assigned_user_id is not None:
+            row = _get(tx, _key(scope, "membership", routine.assigned_user_id))
+            target = Membership.model_validate(row.data)
+            if not target.active or "task.complete" not in _eligible(access.principal, target, access.profile):
+                _deny()
+
+    def create_routine(self, actor, family_id, profile_id, body, *, revision=None) -> Routine:
+        with self._family(actor, family_id, write=True, revision=revision) as ctx:
+            tx, scope, member, _ = ctx
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("routine.manage")
+            rid = str(uuid4())
+            fields = RoutineCreate.model_validate(body)
+            routine = Routine(family_id=family_id, profile_id=profile_id, routine_id=rid,
+                              active=True, **fields.model_dump())
+            self._validate_schedule(tx, scope, access, routine)
+            tx.put(_key(scope, "routine", rid, profile_id),
+                   routine.model_dump() | {"starts_after": _utc(_now()), "through": None},
+                   expected_token=None)
+            _audit(tx, scope, actor, "createRoutine", rid)
+            return routine
+
+    def update_routine(self, actor, family_id, profile_id, routine_id, body, *, revision=None) -> Routine:
+        with self._family(actor, family_id, write=True, revision=revision) as ctx:
+            tx, scope, member, _ = ctx
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require("routine.manage")
+            row = _get(tx, _key(scope, "routine", routine_id, profile_id))
+            _fields(body, set(RoutineCreate.model_fields))
+            routine = Routine.model_validate(_routine(row.data).model_dump() | body)
+            if not routine.active:
+                raise APIError(ErrorCode.INVALID_TRANSITION)
+            self._validate_schedule(tx, scope, access, routine)
+            _reschedule(tx, row, routine, _now())
+            _audit(tx, scope, actor, "updateRoutine", routine_id)
+            return routine
+
+    def deactivate_routine(self, actor, family_id, profile_id, routine_id, *, revision=None) -> None:
+        with self._family(actor, family_id, write=True, revision=revision) as ctx:
+            tx, scope, member, _ = ctx
+            access = self._profile_access(tx, scope, member, actor, profile_id)
+            access.require_routine_deactivation()
+            row = _get(tx, _key(scope, "routine", routine_id, profile_id))
+            routine = _routine(row.data)
+            if routine.active:
+                routine.active = False
+                _reschedule(tx, row, routine, _now())
+                _audit(tx, scope, actor, "deactivateRoutine", routine_id)
+
+    def generate_occurrences(
+        self, scope: FamilyScope, profile_id: ResourceId, routine_id: ResourceId, through: date
+    ) -> int:
+        """Trusted job only. Extend the schedule through an inclusive profile date."""
+        if scope.demo and not self.demo_enabled:
+            return 0
+        with self.repository.transaction() as tx:
+            profile = _get(tx, _key(scope, "profile", profile_id, profile_id))
+            row = _get(tx, _key(scope, "routine", routine_id, profile_id))
+            routine = _routine(row.data)
+            if not routine.active or profile.data["consent_status"] != "granted":
+                return 0
+            if routine.timezone != profile.data["timezone"]:
+                raise WriteConflict("Profile timezone changed")
+            last = date.fromisoformat(row.data["through"]) if row.data["through"] else None
+            if last and last >= through:
+                return 0
+            after = datetime.fromisoformat(row.data["starts_after"])
+            if last:
+                boundary = datetime.combine(last + timedelta(days=1), datetime.min.time(),
+                                            ZoneInfo(routine.timezone))
+                after = max(after, boundary.astimezone(UTC) - timedelta(microseconds=1))
+            count = _reconcile(tx, scope, routine, after, through)
+            tx.put(row.key, row.data | {"through": through.isoformat()}, expected_token=row.token)
+            return count
+
+    def mark_unconfirmed(self, scope: FamilyScope, profile_id: ResourceId, task_id: ResourceId) -> bool:
+        """Trusted job only. Re-read the candidate and its original grace period."""
+        if scope.demo and not self.demo_enabled:
+            return False
+        with self.repository.transaction() as tx:
+            row = _get(tx, _key(scope, "task", task_id, profile_id))
+            task = row.data
+            profile = _get(tx, _key(scope, "profile", profile_id, profile_id))
+            if (profile.data["consent_status"] != "granted" or task.get("superseded")
+                    or task["status"] != "pending"):
+                return False
+            now = _now()
+            elapsed = now - datetime.fromisoformat(task["due_at"])
+            if elapsed.total_seconds() < task["grace_minutes"] * 60:
+                return False
+            _task_transition(tx, row, "unconfirmed", now)
+            return True
+
+    def list_tasks(
+        self, actor, family_id, day: date, page: Query, *, profile_id=None
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            profiles = {}
+
+            def visible():
+                for row in _rows(tx.list_records, scope, "task", profile_id=profile_id):
+                    task, pid = row.data, row.key.profile_id
+                    if task.get("superseded"):
+                        continue
+                    if pid not in profiles:
+                        profiles[pid] = self._profile_access(tx, scope, member, actor, pid)
+                    access = profiles[pid]
+                    due = datetime.fromisoformat(task["due_at"])
+                    if due.astimezone(ZoneInfo(access.profile.timezone)).date() != day:
+                        continue
+                    view = _task_view(access, task)
+                    if view is not None:
+                        yield due.isoformat(timespec="microseconds") + task["task_id"], view
+
+            return self._page(actor, scope, ["tasks", day.isoformat(), profile_id],
+                              page, visible(), descending=True)
+
+    def complete_task(
+        self, actor, family_id, task_id, body, *, idempotency_key, revision=None
+    ) -> Document:
+        return self._act(actor, family_id, task_id, body, "complete", revision, idempotency_key)
+
+    def skip_task(self, actor, family_id, task_id, body, *, revision=None) -> Document:
+        return self._act(actor, family_id, task_id, body, "skip", revision, None)
+
+    def _act(self, actor, family_id, task_id, body, action, revision, key):
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            # The public task path has no profile ID. Resolve it only within
+            # this family/revision, then authorize the stored profile.
+            row = next((r for r in _rows(tx.list_records, scope, "task")
+                        if r.key.record_id == task_id), None)
+            if row is None:
+                _missing()
+            task = row.data
+            access = self._profile_access(tx, scope, member, actor, row.key.profile_id)
+            access.require_resource(task["family_id"], task["profile_id"])
+            if not access.allows("task.read"):
+                _missing()
+            access.require("task." + action, assigned_user_id=task["assigned_user_id"])
+            _check_revision(scope, revision)
+            required = ("expected_version", "note") if action == "skip" else ("expected_version",)
+            _fields(body, set(required), required)
+            version = body["expected_version"]
+            if type(version) is not int or version < 1:
+                _invalid()
+            if action == "skip":
+                TypeAdapter(NonBlank).validate_python(body["note"])
+            else:
+                if key is None:
+                    raise APIError(ErrorCode.IDEMPOTENCY_KEY_REQUIRED)
+                replay_key = ReplayKey(actor=actor.subject, operation="completeTask",
+                                       key=key, scope=scope, target_id=task_id)
+                fingerprint = hashlib.sha256(str(version).encode()).hexdigest()
+                previous = tx.get_replay(replay_key)
+                if previous:
+                    if previous.fingerprint != fingerprint:
+                        raise APIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    if previous.status is None:
+                        raise APIError(ErrorCode.IDEMPOTENCY_IN_PROGRESS)
+                    # C07: version advancement alone cannot invalidate a replay.
+                    # Refuse if the saved result would now disclose different data.
+                    current = _task_view(access, task)
+                    if not current or (current | {"version": previous.body["version"]}) != previous.body:
+                        _missing()
+                    return previous.body
+
+            if task.get("superseded"):
+                raise APIError(ErrorCode.TASK_SUPERSEDED)
+            if version != task["version"]:
+                raise APIError(ErrorCode.STALE_VERSION)
+            if task["status"] not in ("pending", "unconfirmed"):
+                raise APIError(ErrorCode.INVALID_TRANSITION)
+            now = _now()
+            saved = _task_transition(tx, row, action, now, actor, body.get("note"))
+            result = _task_view(access, saved)
+            if result is None:
+                _missing()  # Roll back the entire write if the response is unsafe.
+            if action == "complete":
+                tx.put_replay(replay_key, Replay(
+                    fingerprint=fingerprint, status=200, body=result,
+                    expires_at=_utc(now + timedelta(days=1)),
+                ))
+            _audit(tx, scope, actor, action + "Task", task_id)
+            return result
