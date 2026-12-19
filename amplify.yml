@@ -1,0 +1,22 @@
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm use 24
+            - npm ci --cache .npm --prefer-offline --ignore-scripts
+        build:
+          commands:
+            - npm run lint
+            - VITE_USE_MOCKS=false npm run build
+            - test -f dist/index.html
+            - test -z "$(find dist -name '*-preview.html' -o -name 'showcase.html')"
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - .npm/**/*

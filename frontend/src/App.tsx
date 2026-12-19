@@ -4,11 +4,11 @@ import { Alert } from './components/common/Alert'
 import { Card } from './components/common/Card'
 import { AppLayout } from './components/layout/AppLayout'
 import { useAuth } from './hooks/useAuth'
-import LoginPage from './pages/LoginPage'
 import LandingPage from './pages/LandingPage'
 import { ProtectedRoute } from './routes/ProtectedRoute'
 import { canVisit, pages } from './routes/navigation'
 
+const LoginPage = lazy(() => import('./pages/LoginPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const DemoLabPage = lazy(() => import('./pages/DemoLabPage'))
 const AssistantPage = lazy(() => import('./pages/AssistantPage'))
@@ -87,7 +87,11 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={
+        <Suspense fallback={<p role="status" className="p-gutter">Loading sign-in…</p>}>
+          <LoginPage />
+        </Suspense>
+      } />
       <Route element={<ProtectedRoute />}>
         {pages.map(page => (
           <Route key={page.path} path={page.path} element={<ProtectedPage page={page} />} />
