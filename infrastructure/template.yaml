@@ -214,7 +214,7 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: rate(5 minutes)
-            Enabled: !If [DemoActive, true, false]
+            State: !If [DemoActive, ENABLED, DISABLED]
             RetryPolicy: {MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 300}
 
   ApiLogs:
