@@ -11,12 +11,18 @@ import { restoreDisplay } from './utils/display'
 restoreDisplay()
 
 const queryClient = createQueryClient()
+const rootUrl = `${window.location.origin}/`
+const managedLogin = {
+  callbackUrl: rootUrl,
+  logoutUrl: rootUrl,
+  scopes: ['openid', 'email', 'profile'],
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AuthProvider>
+        <AuthProvider settings={managedLogin}>
           <App />
         </AuthProvider>
       </BrowserRouter>
