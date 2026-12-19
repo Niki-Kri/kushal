@@ -1,0 +1,72 @@
+name: Verify Kushal AWS OIDC
+
+on:
+  push:
+    branches: [integration]
+    paths:
+      - .github/workflows/verify-aws-oidc.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    # Match the IAM trust policy. Do not use a GitHub environment here,
+    # since that would replace the branch in the OIDC subject.
+    if: >-
+      github.repository == 'Niki-Kri/kushal' &&
+      github.repository_id == '1500836787' &&
+      github.repository_owner_id == '222859509' &&
+      github.ref == 'refs/heads/integration' &&
+      github.actor_id == '223009139' &&
+      github.triggering_actor == github.actor &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && !github.event.deleted))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+      SESSION_NAME: kushal-check-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check the configured role without printing it
+        shell: bash
+        env:
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/Kushal-GitHub-Deploy-Role$ ]]; then
+            echo "::error::AWS_ROLE_ARN is missing or does not match the expected role."
+            exit 1
+          fi
+
+      - name: Request a temporary session using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: ${{ env.SESSION_NAME }}
+          aws-region: ${{ env.AWS_REGION }}
+          audience: sts.amazonaws.com
+          role-duration-seconds: 900
+          retry-max-attempts: 2
+          mask-aws-account-id: true
+          unset-current-credentials: true
+
+      - name: Verify the exact account, role and session
+        shell: bash
+        env:
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          account=$(cut -d: -f5 <<< "$ROLE_ARN")
+          expected="arn:aws:sts::${account}:assumed-role/Kushal-GitHub-Deploy-Role/${SESSION_NAME}"
+          if ! actual=$(aws sts get-caller-identity --region "$AWS_REGION" --query Arn --output text --no-cli-pager 2>/dev/null); then
+            echo "::error::AWS STS could not verify the session."
+            exit 1
+          fi
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Unexpected AWS identity."
+            exit 1
+          fi
+          echo "Kushal AWS OIDC identity verified. No resources deployed."
