@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>KUSHAL · Component showcase</title>
+  <link rel="icon" href="/images/branding/favicon.png">
+  <style>
+    .shell {width:min(var(--container-page),100% - 2 * var(--spacing-gutter));margin:auto}
+    .mast {background:var(--color-surface);border-bottom:1px solid var(--color-surface-soft)}
+    .row,.mast .shell,.line {display:flex;align-items:center;flex-wrap:wrap;gap:.75rem}
+    .mast .shell,.line {justify-content:space-between;padding-block:.8rem}
+    .mast {position:sticky;top:0;z-index:10}
+    .mast img {width:clamp(7rem,15vw,11rem)}
+    .mast nav {display:flex;gap:1.6rem;color:var(--color-brand);font-weight:600}
+    .mast a {text-decoration:none}
+    .mast a:hover {text-decoration:underline;text-decoration-color:var(--color-accent)}
+    .intro,.pair,.trio,.swatches {display:grid;gap:1.25rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .intro {align-items:center;padding-block:var(--spacing-section);gap:3rem}
+    .intro h1 {font:normal clamp(2.6rem,5.2vw,4.75rem)/1.06 Georgia,serif;letter-spacing:-.04em;margin:1rem 0}
+    .intro img {width:100%;border-radius:var(--radius-card);box-shadow:var(--shadow-card)}
+    .kicker,.number {color:var(--color-muted);font-size:.875rem;letter-spacing:.13em;text-transform:uppercase;font-weight:700}
+    .kicker:before {content:"";display:inline-block;width:2rem;height:3px;background:var(--color-accent);vertical-align:middle;margin-right:.75rem}
+    .chapter {border-top:1px solid var(--color-sage);padding-block:clamp(2rem,4vw,4rem);scroll-margin-top:7rem}
+    .chapter>h2 {display:flex;align-items:center;gap:1rem;margin-bottom:1.5rem}
+    .stack {display:grid;gap:1rem;min-width:0;align-content:start}
+    .trio {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .swatches {grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:1.5rem}
+    .chip {border-radius:var(--radius-control);background:var(--color-surface);padding:.5rem;box-shadow:var(--shadow-card)}
+    .chip div {height:5rem;border-radius:var(--radius-control);border:1px solid var(--color-surface-soft)}
+    .chip strong,.chip code {display:block;margin:.25rem .35rem}
+    .chip code,.sub {color:var(--color-muted);font-size:1rem}
+    .portrait {width:3.5rem;aspect-ratio:1;object-fit:cover;border-radius:50%}
+    .actions {display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}
+    .actions strong {width:7rem}
+    .gallery {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+    .gallery>div {box-shadow:var(--shadow-card)}
+    @media(max-width:58rem){.mast nav{display:none}.swatches{grid-template-columns:repeat(3,1fr)}.trio{grid-template-columns:1fr}.intro{gap:1.5rem}}
+    @media(max-width:42rem){.pair,.intro,.gallery{grid-template-columns:1fr}.swatches{grid-template-columns:repeat(2,1fr);gap:.7rem}.actions strong{width:100%}.mast .shell{gap:.25rem}.mast img{width:6rem}}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/dev/Showcase.tsx"></script>
+</body>
+</html>

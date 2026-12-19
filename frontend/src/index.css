@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+@theme static {
+  --color-forest: #124a3a;
+  --color-sage: #86ad95;
+  --color-ivory: #faf6ed;
+  --color-golden-amber: #e9a637;
+  --color-deep-green: #203c32;
+  --color-white: #ffffff;
+
+  --color-brand: var(--color-forest);
+  --color-accent: var(--color-golden-amber);
+  --color-canvas: var(--color-ivory);
+  --color-surface: var(--color-white);
+  --color-surface-soft: color-mix(in srgb, var(--color-sage) 16%, var(--color-white));
+  --color-ink: var(--color-deep-green);
+  --color-muted: #486258;
+
+  /* Status text on light surfaces. Pair with a label or icon. */
+  --color-success: #206344;
+  --color-warning: #804900;
+  --color-error: #a32d32;
+  --color-info: #265773;
+
+  --font-sans: system-ui, "Segoe UI", Roboto, sans-serif;
+  --text-body: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  --text-body--line-height: 1.6;
+  --container-reading: 65ch;
+  --container-page: 80rem;
+
+  /* Extend Tailwind's quarter-rem scale for fluid page spacing. */
+  --spacing-gutter: clamp(1rem, 4vw, 3rem);
+  --spacing-section: clamp(2rem, 6vw, 5rem);
+  --radius-control: 0.75rem;
+  --radius-card: 1rem;
+  --shadow-card: 0 4px 20px rgb(32 60 50 / 8%);
+  --shadow-floating: 0 12px 32px rgb(32 60 50 / 12%);
+
+  --default-transition-duration: 180ms;
+  --default-transition-timing-function: var(--ease-out);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background-color: var(--color-canvas);
+    accent-color: var(--color-brand);
+  }
+
+  body {
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    overflow-wrap: anywhere;
+  }
+
+  #root {
+    min-height: 100svh;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--color-brand);
+    font-weight: 700;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: clamp(2rem, 1.5rem + 2vw, 3.5rem);
+  }
+
+  h2 {
+    font-size: clamp(1.5rem, 1.25rem + 1vw, 2.25rem);
+  }
+
+  h3 {
+    font-size: 1.25rem;
+  }
+
+  a[href] {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  button:enabled {
+    cursor: pointer;
+  }
+
+  ::selection {
+    color: var(--color-ink);
+    background-color: var(--color-accent);
+  }
+}
+
+/* Keep the focus ring visible on both light and dark surfaces. */
+:focus-visible {
+  outline: 3px solid var(--color-forest);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--color-white);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+html.larger {
+  font-size: 120%;
+}
+
+html.contrast {
+  --color-ink: #101d17;
+  --color-muted: var(--color-ink);
+  --color-surface-soft: var(--color-white);
+  --shadow-card: 0 0 0 1px var(--color-brand);
+}
+
+html.still *,
+html.still *::before,
+html.still *::after {
+  scroll-behavior: auto !important;
+  animation: none !important;
+  transition: none !important;
+}
