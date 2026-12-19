@@ -59,6 +59,7 @@ Conditions:
 Globals:
   Function:
     Runtime: python3.12
+    PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Kushal-Lambda-Permissions-Boundary'
     Architectures: [x86_64]
     MemorySize: 512
     Timeout: 28
