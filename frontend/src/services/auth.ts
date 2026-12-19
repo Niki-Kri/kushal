@@ -1,8 +1,4 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { Amplify } from 'aws-amplify'
-import { fetchAuthSession, signInWithRedirect, signOut } from 'aws-amplify/auth'
-import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito'
-import { Hub, sessionStorage } from 'aws-amplify/utils'
 import { AuthConfigError, getAuthConfig, type ManagedLoginSettings } from '../utils/authConfig'
 import { clearQueryContext } from '../utils/queryClient'
 import { ApiError, createApi, createApiAdapter, type ApiAdapter, type ApiContext } from './api'
@@ -71,6 +67,10 @@ export async function createAuthService({ client, settings, demo, onSessionEvent
   const config = getAuthConfig(adapter, settings)
   if (config.mode !== 'real') throw new AuthConfigError('VITE_USE_MOCKS')
   const { userPoolId, clientId, domain, managedLogin } = config.cognito
+
+  // Load the SDK as one unit, including its OAuth callback listener, before configuration.
+  const { Amplify, fetchAuthSession, signInWithRedirect, signOut, cognitoUserPoolsTokenProvider,
+    Hub, sessionStorage } = await import('./authSdk')
 
   const unsubscribe = Hub.listen('auth', ({ payload }) => {
     switch (payload.event) {
