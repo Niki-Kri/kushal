@@ -1,0 +1,12 @@
+version = 0.1
+
+[default.build.parameters]
+cached = false
+parallel = false
+
+# Populate a private, ignored samconfig.toml only after deployment approval.
+[default.deploy.parameters]
+stack_name = "kushal-demo"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+fail_on_empty_changeset = false

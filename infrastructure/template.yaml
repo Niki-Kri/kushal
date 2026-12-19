@@ -1,0 +1,241 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Kushal synthetic demo API and isolated scheduled checks
+
+Parameters:
+  FrontendOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-z0-9.-]+'
+  AuthDomainPrefix:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,60}[a-z0-9]'
+  DemoEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  DemoOwnerSub:
+    Type: String
+    Default: ''
+    NoEcho: true
+  DemoCaregiverSub:
+    Type: String
+    Default: ''
+    NoEcho: true
+  BedrockModelId:
+    Description: Optional approved in-region foundation model ID
+    Type: String
+    Default: ''
+    AllowedPattern: '[A-Za-z0-9.:-]*'
+  GuardrailId:
+    Type: String
+    Default: ''
+    AllowedPattern: '[a-z0-9]*'
+  GuardrailVersion:
+    Type: String
+    Default: ''
+    AllowedPattern: '[0-9]*'
+
+Rules:
+  RequireParticipants:
+    RuleCondition: !Equals [!Ref DemoEnabled, 'true']
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref DemoOwnerSub, '']]
+          - !Not [!Equals [!Ref DemoCaregiverSub, '']]
+          - !Not [!Equals [!Ref DemoOwnerSub, !Ref DemoCaregiverSub]]
+        AssertDescription: Supply two distinct authorized Cognito subjects.
+  RequireGuardrail:
+    RuleCondition: !Not [!Equals [!Ref BedrockModelId, '']]
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref GuardrailId, '']]
+          - !Not [!Equals [!Ref GuardrailVersion, '']]
+        AssertDescription: Configure an approved guardrail and version for Bedrock.
+
+Conditions:
+  DemoActive: !Equals [!Ref DemoEnabled, 'true']
+  UseModel: !Not [!Equals [!Ref BedrockModelId, '']]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    MemorySize: 512
+    Timeout: 28
+    Environment:
+      Variables:
+        APP_ENV: aws
+        DATA_BACKEND: dynamodb
+        DYNAMODB_TABLE: !Ref CareTable
+        COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+        COGNITO_CLIENT_ID: !Ref AppClient
+        ALLOWED_ORIGINS: !Sub '["${FrontendOrigin}"]'
+        DEMO_ENABLED: !Ref DemoEnabled
+        DEMO_OWNER_SUB: !Ref DemoOwnerSub
+        DEMO_CAREGIVER_SUB: !Ref DemoCaregiverSub
+
+Resources:
+  CareTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: duePK, AttributeType: S}
+        - {AttributeName: dueSK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: DueTasks
+          KeySchema:
+            - {AttributeName: duePK, KeyType: HASH}
+            - {AttributeName: dueSK, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+  LoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref AuthDomainPrefix
+      UserPoolId: !Ref UserPool
+  AppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub '${FrontendOrigin}/']
+      LogoutURLs: [!Sub '${FrontendOrigin}/']
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      CorsConfiguration:
+        AllowOrigins: [!Ref FrontendOrigin]
+        AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type, Idempotency-Key, X-Demo-Revision]
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+              audience: [!Ref AppClient]
+            AuthorizationScopes: [openid]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .aws-sam/source/
+      Handler: app.main.lambda_handler
+      Environment:
+        Variables:
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          BEDROCK_REGION: !If [UseModel, !Ref 'AWS::Region', '']
+          BEDROCK_GUARDRAIL_ID: !If [UseModel, !Ref GuardrailId, '']
+          BEDROCK_GUARDRAIL_VERSION: !If [UseModel, !Ref GuardrailVersion, '']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt CareTable.Arn
+            - !If
+              - UseModel
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+              - !Ref AWS::NoValue
+            - !If
+              - UseModel
+              - Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${GuardrailId}'
+              - !Ref AWS::NoValue
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/health
+            Method: GET
+            Auth: {Authorizer: NONE}
+        Protected:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/{proxy+}
+            Method: ANY
+
+  ChecksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .aws-sam/source/
+      Handler: app.jobs.scheduled_checks.lambda_handler
+      Timeout: 60
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt CareTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${CareTable.Arn}/index/DueTasks'
+      Events:
+        Sweep:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Enabled: !If [DemoActive, true, false]
+            RetryPolicy: {MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 300}
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ApiFunction}'
+      RetentionInDays: 7
+  ChecksLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ChecksFunction}'
+      RetentionInDays: 7
+
+Outputs:
+  ApiBaseUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api/v1'
+  CognitoClientId:
+    Value: !Ref AppClient
+  CognitoPoolId:
+    Value: !Ref UserPool
+  CognitoDomain:
+    Value: !Sub 'https://${AuthDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+  CognitoRegion:
+    Value: !Ref AWS::Region
