@@ -40,12 +40,15 @@ class Settings(BaseSettings):
     dynamodb_table: NonBlank | None = None
     cognito_issuer: NonBlank | None = None
     cognito_client_id: NonBlank | None = None
+    demo_owner_sub: NonBlank | None = None
+    demo_caregiver_sub: NonBlank | None = None
     bedrock_model_id: NonBlank | None = None
     bedrock_region: NonBlank | None = None
     bedrock_guardrail_id: NonBlank | None = None
     bedrock_guardrail_version: NonBlank | None = None
     weather_api_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
     sns_topic_arn: NonBlank | None = None
+    sns_recipient_sub: NonBlank | None = None
 
     @field_validator("sqlite_path")
     @classmethod
@@ -94,6 +97,12 @@ class Settings(BaseSettings):
                 raise ValueError("COGNITO_ISSUER must be an HTTPS user pool URL")
             if any(not origin.startswith("https://") for origin in self.allowed_origins):
                 raise ValueError("AWS requires explicit HTTPS frontend origins")
+            if self.demo_enabled:
+                pair = (self.demo_owner_sub, self.demo_caregiver_sub)
+                if not all(pair) or pair[0] == pair[1] or any(
+                    uid.startswith("fictional-") for uid in pair
+                ):
+                    raise ValueError("AWS demos require two distinct provisioned Cognito subjects")
 
         if bool(self.bedrock_model_id) != bool(self.bedrock_region):
             raise ValueError("Configure BEDROCK_MODEL_ID and BEDROCK_REGION together")

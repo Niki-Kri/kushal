@@ -1,4 +1,4 @@
-"""Transactional account, family, profile and scheduling services for API v1.
+"""Transactional account, family, care and alert services for API v1.
 
 Account provisioning is a trusted server dependency. Never populate Account or
 ProfileAuthority from request data. Only public projections leave this service.
@@ -7,9 +7,9 @@ ProfileAuthority from request data. Only public projections leave this service.
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from time import time
 from typing import Annotated, Literal, Never
@@ -22,14 +22,17 @@ from pydantic import Field, StringConstraints, TypeAdapter, ValidationError, fie
 from ..core.exceptions import APIError, ErrorCode
 from ..core.permissions import ProfileAccess, ProfilePolicy, require_admin, require_membership
 from ..core.security import Principal
+from ..intelligence.baselines import Window, WindowTotal
+from ..intelligence.context import ContextRules, evaluate_context
+from ..intelligence.explanations import explain_context
 from ..repositories.base import (
     Document, FamilyScope, Query, Record, RecordKey, Replay, ReplayKey, Repository, RepositoryError,
     Transaction, WriteConflict,
 )
 from ..schemas import (
-    APIModel, Consent, DemoSummary, Family, Me, Membership, NonBlank, Permission, Permissions,
-    Instant, ObservationType, ProfileGrant, ProfileType, ResourceId, SharingLimit, Subject,
-    Timezone, User,
+    APIModel, AlertStatus, Consent, DemoSummary, Family, Instant, Me, Membership, NonBlank,
+    ObservationType, Permission, Permissions, ProfileGrant, ProfileType, ResourceId,
+    SharingLimit, Subject, Timezone, User,
 )
 from .weather import EnvironmentReading, LocationScope, WeatherService
 
@@ -355,6 +358,24 @@ def _rows(fetch, *args, **kwargs) -> Iterator[Record]:
             return
 
 
+def simulated_totals(tx, scope, pid, now):
+    """Only the trusted simulator records two-hour totals at interval end."""
+    if not scope.demo:
+        return []
+    totals = []
+    for row in _rows(tx.list_records, scope, "observation", profile_id=pid,
+                     start_at=_utc(now - timedelta(days=16))):
+        data = row.data
+        if data["source"] != "simulated" or data["observation_type"] not in (
+            "activity_steps", "sleep_minutes",
+        ):
+            continue
+        end = datetime.fromisoformat(data["occurred_at"])
+        if end <= now:
+            totals.append(WindowTotal(row, Window(start=end - timedelta(hours=2), end=end), True))
+    return totals
+
+
 def _grants(member: Membership) -> dict[str, set[Permission]]:
     return {g.profile_id: set(g.permissions) for g in member.profile_grants}
 
@@ -379,13 +400,99 @@ def _eligible(actor: Principal, member: Membership, profile: _Profile) -> frozen
     return _access(subject, member, profile).effective_permissions()
 
 
-def _audit(tx: Transaction, scope: FamilyScope, actor: Principal, action: str, target: str):
+def _audit(tx: Transaction, scope: FamilyScope, actor: Principal | None, action: str, target: str):
     event = str(uuid4())
     tx.put(_key(scope, "audit", event), {
-        "event_id": event, "family_id": scope.family_id, "actor_id": actor.subject,
+        "event_id": event, "family_id": scope.family_id,
+        "actor_id": actor.subject if actor else None,
         "action": action, "target_id": target, "time": _utc(datetime.now(UTC)),
         "result": "success",
     }, expected_token=None)
+
+
+_ALERT_STEPS = {
+    "new": {"acknowledge": "acknowledged", "dismiss": "dismissed"},
+    "acknowledged": {"assign": "assigned", "dismiss": "dismissed"},
+    "assigned": {"resolve": "resolved", "dismiss": "dismissed"},
+}
+_ALERT_TEXT = {
+    "created": "Follow-up requested.", "acknowledged": "Follow-up acknowledged.",
+    "assigned": "Follow-up assigned.", "resolved": "Follow-up resolved.",
+    "dismissed": "Follow-up dismissed.",
+}
+
+
+def _alert_event(tx, scope, alert, actor_id):
+    event = str(uuid4())
+    state = "created" if alert["status"] == "new" else alert["status"]
+    tx.put(_key(scope, "timeline", event, alert["profile_id"]), {
+        "family_id": scope.family_id, "profile_id": alert["profile_id"], "event_id": event,
+        "actor_id": actor_id, "event_type": "alert_" + state, "reference_type": "alert",
+        "referenced_id": alert["alert_id"], "created_at": alert["updated_at"],
+        "summary": _ALERT_TEXT[state],
+    }, expected_token=None)
+
+
+def _alert_history(alert: Document, viewer: Subject) -> list[Document] | None:
+    """Check original identities and transitions before projecting any part of the alert."""
+    state, assigned, stamp = "new", None, alert["created_at"]
+    history = []
+    for entry in alert["history"]:
+        action, actor = entry["action"], entry["actor_id"]
+        state = _ALERT_STEPS.get(state, {}).get(action)
+        if (not state or state != entry["resulting_status"] or not actor
+                or _instant_key(entry["performed_at"]) < _instant_key(stamp)):
+            return None
+        stamp = entry["performed_at"]
+        hidden = actor != viewer
+        item = {
+            "action": action, "resulting_status": state, "performed_at": stamp,
+            "actor_id": None if hidden else actor, "actor_redacted": hidden,
+            "assignee_redacted": False,
+        }
+        if action == "assign":
+            assigned = entry.get("assigned_user_id")
+            if not assigned:
+                return None
+            item.update(assigned_user_id=assigned if assigned == viewer else None,
+                        assignee_redacted=assigned != viewer)
+        elif entry.get("assigned_user_id") is not None:
+            return None
+        if action == "resolve" and actor != assigned:
+            return None
+        if action in ("resolve", "dismiss"):
+            note = entry.get("note")
+            if not isinstance(note, str) or not note.strip():
+                return None
+            # Never reveal free text written by a hidden actor.
+            item["note"] = _ALERT_TEXT[state] if hidden else note
+        elif action == "acknowledge" and not hidden and "note" in entry:
+            item["note"] = entry["note"]
+        history.append(item)
+    if (state != alert["status"] or assigned != alert["assigned_user_id"]
+            or stamp != alert["updated_at"] or alert["version"] != len(history) + 1):
+        return None
+    return history
+
+
+def _alert_action(body: Document) -> str:
+    _fields(body, {"action", "expected_version", "assigned_user_id", "note"},
+            ("action", "expected_version"))
+    action, version = body["action"], body["expected_version"]
+    if type(version) is not int or version < 1:
+        _invalid()
+    if action == "assign":
+        if "note" in body:
+            _invalid()
+        TypeAdapter(Subject).validate_python(body.get("assigned_user_id"))
+    elif action in ("acknowledge", "resolve", "dismiss"):
+        if "assigned_user_id" in body:
+            _invalid()
+        if action != "acknowledge" or "note" in body:
+            TypeAdapter(NonBlank).validate_python(body.get("note"))
+    else:
+        _invalid()
+    return action
 
 
 class CareService:
@@ -397,12 +504,14 @@ class CareService:
         account: Callable[[Subject], Account | None],
         *,
         demo_enabled: bool = False,
+        demo_pair: tuple[Subject, Subject] | None = None,
         weather: WeatherService | None = None,
         provision_profile: Callable[[Principal, FamilyScope, Document], ProfileAuthority | None] | None = None,
     ):
         self.repository = repository
         self.account = account
         self.demo_enabled = demo_enabled
+        self.demo_pair = demo_pair
         self.weather = weather if weather is not None else WeatherService()
         self.provision_profile = provision_profile
         self._cursors = Fernet(Fernet.generate_key())
@@ -435,10 +544,11 @@ class CareService:
             member = require_membership(actor, scope.family_id, Membership.model_validate(row.data))
             session = None
             if scope.demo:
-                if not self.demo_enabled:
+                if not self.demo_enabled or not self._account(actor.subject).can_simulate:
                     continue
                 session = _get(tx, _key(scope, "demo_session", scope.demo.session_id)).data
-                if actor.subject not in session["permitted_participants"]:
+                if (actor.subject not in session["permitted_participants"] or
+                        self.demo_pair and list(self.demo_pair) != session["permitted_participants"]):
                     continue
             yield scope, member, session
 
@@ -1020,6 +1130,250 @@ class CareService:
             rows = _rows(tx.list_records, scope, "environment", profile_id=profile_id)
             return self.weather.get_weather(scope, access, rows, now=_now())
 
+    def _alert_members(self, tx, scope, profile, deadline):
+        """Project stored eligibility only. These subjects cannot authorize a request."""
+        participants = None
+        if scope.demo:
+            session = _get(tx, _key(scope, "demo_session", scope.demo.session_id))
+            participants = session.data["permitted_participants"]
+        for row in _rows(tx.list_records, scope, "membership"):
+            member = Membership.model_validate(row.data)
+            if (not member.active or member.user_id != row.key.record_id
+                    or member.family_id != scope.family_id
+                    or participants is not None and member.user_id not in participants):
+                continue
+            subject = Principal(member.user_id, frozenset(), deadline)
+            access = _access(subject, member, profile)
+            if access.allows("alert.read"):
+                yield access
+
+    def persist_context_alert(
+        self, scope: FamilyScope, profile_id: ResourceId, window: Window, *,
+        totals: Iterable[WindowTotal] = (), rules: ContextRules | None = None,
+        transaction: Transaction | None = None,
+    ) -> ResourceId | None:
+        """Trusted job only. Coverage is supplied by the job, never by a client."""
+        if scope.demo and not self.demo_enabled:
+            return None
+        with nullcontext(transaction) if transaction is not None else self.repository.transaction() as tx:
+            profile = _get(tx, _key(scope, "profile", profile_id, profile_id))
+            policy = _Profile.model_validate(profile.data)
+            if policy.consent_status != "granted":
+                return None
+            now = _now()
+            rules = rules or ContextRules()
+            # Re-read each supplied total under the transaction's scope and token.
+            verified = []
+            for total in totals:
+                key = total.record.key
+                if key.scope != scope or key.kind != "observation" or key.profile_id != profile_id:
+                    continue
+                record = tx.get(key)
+                if record is None or record.token != total.record.token:
+                    raise WriteConflict("Observation coverage changed")
+                verified.append(replace(total, record=record))
+            tasks = list(_rows(tx.list_records, scope, "task", profile_id=profile_id,
+                               start_at=_utc(window.start.astimezone(UTC)),
+                               end_at=_utc(window.end.astimezone(UTC))))
+            readings = list(_rows(tx.list_records, scope, "environment", profile_id=profile_id,
+                                  start_at=_utc(window.start.astimezone(UTC))))
+            # Collect only signals supported for at least one eligible member.
+            # Keep evidence references private and recompute each reader's view below.
+            reasons = {}
+            candidate = None
+            for access in self._alert_members(tx, scope, policy, int(time()) + 60):
+                group = evaluate_context(
+                    profile, access, window, as_of=now, totals=verified, tasks=tasks,
+                    readings=readings, rules=rules, weather=self.weather,
+                )
+                if group is not None:
+                    if candidate is None or group.priority == "follow_up":
+                        candidate = group
+                    for signal in group.signals:
+                        reasons[signal.code] = [ref.model_dump() for ref in signal.evidence]
+            if candidate is None:
+                return None
+            dedupe = _key(scope, "alert_dedupe", candidate.dedupe_key, profile_id)
+            existing = tx.get(dedupe)
+            if existing is not None:
+                return existing.data["alert_id"]
+
+            aid, stamp = str(uuid4()), _utc(now)
+            refs = {(ref["type"], ref["id"]) for evidence in reasons.values() for ref in evidence}
+            alert = {
+                "family_id": scope.family_id, "profile_id": profile_id, "alert_id": aid,
+                "type": "context_follow_up", "priority": candidate.priority, "reasons": reasons,
+                "created_at": stamp, "updated_at": stamp, "status": "new", "version": 1,
+                "assigned_user_id": None, "history": [], "rule_version": candidate.rule_version,
+                "dedupe_key": candidate.dedupe_key, "window": window.model_dump(mode="json"),
+                "timezone": policy.timezone, "rules": rules.model_dump(),
+                "observations": {
+                    t.record.key.record_id: {
+                        "token": t.record.token, "window": t.window.model_dump(mode="json"),
+                    }
+                    for t in verified if ("observation", t.record.key.record_id) in refs
+                },
+                "tasks": sorted(rid for kind, rid in refs if kind == "task"),
+                "readings": {
+                    r.key.record_id: r.token for r in readings
+                    if ("environment", r.key.record_id) in refs
+                },
+            }
+            tx.put(dedupe, {"dedupe_key": dedupe.record_id, "alert_id": aid}, expected_token=None)
+            tx.put(_key(scope, "alert", aid, profile_id), alert, expected_token=None)
+            _alert_event(tx, scope, alert, None)
+            _audit(tx, scope, None, "createAlert", aid)
+            return aid
+
+    def _alert_view(self, tx, scope, access, row):
+        data, pid = row.data, access.profile_id
+        if (not access.allows("alert.read") or row.key.scope != scope
+                or row.key.profile_id != pid or data["profile_id"] != pid
+                or data["family_id"] != scope.family_id or data["alert_id"] != row.key.record_id):
+            return None
+        viewer = access.principal.subject
+        history = _alert_history(data, viewer)
+        if history is None:
+            return None
+        profile = _get(tx, _key(scope, "profile", pid, pid))
+        profile = replace(profile, data=profile.data | {"timezone": data["timezone"]})
+        totals, tasks, readings = [], [], []
+        if access.allows("observation.read") and access.allows("insight.read"):
+            for oid, coverage in data["observations"].items():
+                ref = tx.get(_key(scope, "observation", oid, pid))
+                if ref and ref.token == coverage["token"]:
+                    period = Window.model_validate_json(json.dumps(coverage["window"]))
+                    totals.append(WindowTotal(ref, period, True))
+        if access.allows("task.read"):
+            for tid in data["tasks"]:
+                ref = tx.get(_key(scope, "task", tid, pid))
+                if ref is None or _task_view(access, ref.data) is None:
+                    continue
+                # Late confirmation does not erase the original grace-period event.
+                first = ref.data["history"][:1]
+                if first and first[0]["action"] == "unconfirmed":
+                    tasks.append(replace(ref, data=ref.data | {
+                        "status": "unconfirmed", "history": first,
+                        "completed_by": None, "completed_at": None,
+                    }))
+        if access.allows("environment.read"):
+            for rid, token in data["readings"].items():
+                ref = tx.get(_key(scope, "environment", rid, pid))
+                if ref and ref.token == token:
+                    readings.append(ref)
+        explanation = explain_context(
+            profile, access, Window.model_validate_json(json.dumps(data["window"])),
+            as_of=datetime.fromisoformat(data["created_at"]), totals=totals, tasks=tasks,
+            readings=readings, rules=ContextRules.model_validate(data["rules"]),
+            weather=self.weather,
+        )
+        if explanation is None:
+            return None
+        assigned = data["assigned_user_id"]
+        result = {k: data[k] for k in (
+            "family_id", "profile_id", "alert_id", "status", "created_at", "updated_at", "version",
+        )}
+        return result | explanation.model_dump() | {
+            "assigned_user_id": assigned if assigned == viewer else None,
+            "assignee_redacted": assigned is not None and assigned != viewer, "history": history,
+        }
+
+    def _alert_assignees(self, tx, scope, access, row):
+        for target in self._alert_members(tx, scope, access.profile, access.principal.expires_at):
+            uid = target.principal.subject
+            if (target.allows("alert.resolve", assigned_user_id=uid)
+                    and self._alert_view(tx, scope, target, row) is not None):
+                yield uid
+
+    def _actionable(self, tx, scope, access, row):
+        for action in _ALERT_STEPS.get(row.data["status"], {}):
+            if not access.allows("alert." + action, assigned_user_id=row.data["assigned_user_id"]):
+                continue
+            if action != "assign" or any(self._alert_assignees(tx, scope, access, row)):
+                return True
+        return False
+
+    def list_alerts(
+        self, actor, family_id, page: Query, *, profile_id=None, status=None,
+        start_at=None, end_at=None,
+    ) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            _check_window(start_at, end_at)
+            if status is not None:
+                TypeAdapter(AlertStatus).validate_python(status)
+            profiles, visible, count = {}, [], 0
+            # The badge spans all authorized open records, even outside this page/filter.
+            for row in _rows(tx.list_records, scope, "alert", profile_id=profile_id):
+                pid = row.key.profile_id
+                if pid not in profiles:
+                    profiles[pid] = self._profile_access(tx, scope, member, actor, pid)
+                access = profiles[pid]
+                view = self._alert_view(tx, scope, access, row)
+                if view is None:
+                    continue
+                if self._actionable(tx, scope, access, row):
+                    count += 1
+                stamp = _instant_key(view["created_at"])
+                if (status is not None and status != view["status"]
+                        or start_at is not None and stamp < _instant_key(start_at)
+                        or end_at is not None and stamp >= _instant_key(end_at)):
+                    continue
+                del view["history"]
+                visible.append((_history_key(view["created_at"], view["alert_id"]), view))
+            filters = ["alerts", profile_id, status, start_at, end_at]
+            result = self._page(actor, scope, filters, page, visible, descending=True)
+            return result | {"actionable_count": count}
+
+    def _find_alert(self, tx, scope, member, actor, alert_id):
+        for row in _rows(tx.list_records, scope, "alert"):
+            if row.key.record_id == alert_id:
+                access = self._profile_access(tx, scope, member, actor, row.key.profile_id)
+                view = self._alert_view(tx, scope, access, row)
+                if view is not None:
+                    return row, access, view
+                break
+        _missing()
+
+    def get_alert(self, actor, family_id, alert_id) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            _, _, view = self._find_alert(tx, scope, member, actor, alert_id)
+            return view
+
+    def apply_alert_action(self, actor, family_id, alert_id, body, *, revision=None) -> Document:
+        with self._family(actor, family_id) as (tx, scope, member, _):
+            row, access, _ = self._find_alert(tx, scope, member, actor, alert_id)
+            alert = row.data
+            action = _alert_action(body)
+            assigned = alert["assigned_user_id"]
+            access.require("alert." + action, assigned_user_id=assigned)
+            _check_revision(scope, revision)
+            if body["expected_version"] != alert["version"]:
+                raise APIError(ErrorCode.STALE_VERSION)
+            status = _ALERT_STEPS.get(alert["status"], {}).get(action)
+            if status is None:
+                raise APIError(ErrorCode.INVALID_TRANSITION)
+            stamp = _utc(_now())
+            entry = {"action": action, "actor_id": actor.subject, "performed_at": stamp,
+                     "resulting_status": status}
+            if action == "assign":
+                assigned = body["assigned_user_id"]
+                if assigned not in self._alert_assignees(tx, scope, access, row):
+                    _missing()
+                entry["assigned_user_id"] = assigned
+            if "note" in body:
+                entry["note"] = body["note"]
+            updated = alert | {
+                "status": status, "version": alert["version"] + 1, "updated_at": stamp,
+                "assigned_user_id": assigned, "history": [*alert["history"], entry],
+            }
+            result = self._alert_view(tx, scope, access, replace(row, data=updated))
+            if result is None:
+                _missing()
+            tx.put(row.key, updated, expected_token=row.token)
+            _alert_event(tx, scope, updated, actor.subject)
+            _audit(tx, scope, actor, "applyAlertAction", alert_id)
+            return result
+
     def _timeline_view(self, tx, scope, access, row, now):
         # Reconstruct summaries from authorized references, never stored free text.
         event = row.data
@@ -1028,7 +1382,8 @@ class CareService:
         if (event["family_id"] != scope.family_id or event["profile_id"] != pid
                 or event["event_id"] != row.key.record_id):
             return None
-        if kind not in ("observation", "environment", "task") or not access.allows(kind + ".read"):
+        if (kind not in ("observation", "environment", "task", "alert")
+                or not access.allows(kind + ".read")):
             return None
         ref = tx.get(_key(scope, kind, rid, pid))
         if ref is None:
@@ -1038,7 +1393,25 @@ class CareService:
         if (data.get("family_id") != scope.family_id or data.get("profile_id") != pid
                 or data.get(id_field) != rid):
             return None
-        if kind == "environment":
+        if kind == "alert":
+            view = self._alert_view(tx, scope, access, ref)
+            if view is None:
+                return None
+            if event["event_type"] == "alert_created":
+                if event["actor_id"] is not None or event["created_at"] != view["created_at"]:
+                    return None
+                summary = _ALERT_TEXT["created"]
+            else:
+                for entry in view["history"]:
+                    state = entry["resulting_status"]
+                    if (not entry["actor_redacted"] and entry["actor_id"] == event["actor_id"]
+                            and entry["performed_at"] == event["created_at"]
+                            and event["event_type"] == "alert_" + state):
+                        summary = _ALERT_TEXT[state]
+                        break
+                else:
+                    return None
+        elif kind == "environment":
             reading = self.weather.reading_view(scope, access, ref, now=now)
             if (reading is None or event["event_type"] != "environment_recorded"
                     or event["created_at"] != data.get("created_at")
@@ -1187,11 +1560,12 @@ class CareService:
             tx.put(row.key, row.data | {"through": through.isoformat()}, expected_token=row.token)
             return count
 
-    def mark_unconfirmed(self, scope: FamilyScope, profile_id: ResourceId, task_id: ResourceId) -> bool:
+    def mark_unconfirmed(self, scope: FamilyScope, profile_id: ResourceId, task_id: ResourceId,
+                         *, transaction: Transaction | None = None) -> bool:
         """Trusted job only. Re-read the candidate and its original grace period."""
         if scope.demo and not self.demo_enabled:
             return False
-        with self.repository.transaction() as tx:
+        with nullcontext(transaction) if transaction is not None else self.repository.transaction() as tx:
             row = _get(tx, _key(scope, "task", task_id, profile_id))
             task = row.data
             profile = _get(tx, _key(scope, "profile", profile_id, profile_id))
