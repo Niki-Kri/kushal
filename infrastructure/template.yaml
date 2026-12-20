@@ -59,6 +59,7 @@ Conditions:
 Globals:
   Function:
     Runtime: python3.12
+    PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Kushal-Lambda-Permissions-Boundary'
     Architectures: [x86_64]
     MemorySize: 512
     Timeout: 28
@@ -126,6 +127,8 @@ Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      Tags:
+        KushalStack: kushal-demo
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
@@ -214,7 +217,7 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: rate(5 minutes)
-            Enabled: !If [DemoActive, true, false]
+            State: !If [DemoActive, ENABLED, DISABLED]
             RetryPolicy: {MaximumRetryAttempts: 1, MaximumEventAgeInSeconds: 300}
 
   ApiLogs:
