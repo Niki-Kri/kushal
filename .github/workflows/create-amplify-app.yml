@@ -1,0 +1,119 @@
+name: Create Kushal Amplify app
+
+on:
+  push:
+    branches: [integration]
+    paths: [.github/workflows/create-amplify-app.yml]
+
+permissions: {}
+concurrency: kushal-amplify-setup
+
+jobs:
+  setup:
+    if: >-
+      github.repository == 'Niki-Kri/kushal' &&
+      github.repository_id == '1500836787' &&
+      github.repository_owner_id == '222859509' &&
+      github.ref == 'refs/heads/integration' &&
+      github.actor_id == '223009139' &&
+      github.triggering_actor == github.actor &&
+      !github.event.deleted &&
+      startsWith(github.event.head_commit.message, '[approve-kushal-app] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    permissions:
+      id-token: write
+
+    env:
+      AWS_REGION: ap-south-1
+      AWS_PAGER: ""
+      ROLE_ARN: ${{ secrets.AWS_FRONTEND_ROLE_ARN }}
+
+    steps:
+      - name: Check frontend role and CLI support
+        shell: bash
+        run: |
+          [[ "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/Kushal-GitHub-Frontend-Deploy-Role$ ]]
+          aws amplifygen3-api create-app --generate-cli-skeleton input >/dev/null
+
+      - name: Authenticate with temporary credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: kushal-app-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-south-1
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+          unset-current-credentials: true
+
+      - name: Create once and verify without deploying
+        shell: python
+        run: |
+          import json, os, subprocess
+
+          account = os.environ["ROLE_ARN"].split(":")[4]
+
+          roles = {
+              name: f"arn:aws:iam::{account}:role/Kushal-Amplify-{name.title()}-Role"
+              for name in ("production", "preview")
+          }
+
+          def call(operation, *args):
+              result = subprocess.run(
+                  ["aws", "amplifygen3-api", operation, "--app-name", "kushal",
+                   "--region", "ap-south-1", "--output", "json", *args],
+                  text=True, capture_output=True)
+
+              if result.returncode:
+                  if operation == "get-app" and "ResourceNotFoundException" in result.stderr:
+                      return None
+                  raise SystemExit(f"{operation} failed (CLI exit {result.returncode}).")
+
+              return json.loads(result.stdout or "{}")
+
+          if call("get-app") is None:
+              configs = [
+                  {"EnvironmentType": name.upper(),
+                   "EnvironmentPermissionsConfig": {
+                       "ExecutionRoleArn": arn,
+                       "PermissionMode": "SCOPED"}}
+                  for name, arn in roles.items()
+              ]
+
+              build = {
+                  "RootDirectory": "frontend",
+                  "OutputDirectory": "dist",
+                  "InstallCommand": "npm ci --cache .npm --prefer-offline --ignore-scripts",
+                  "BuildCommand": (
+                      "npm run lint && VITE_USE_MOCKS=false npm run build && "
+                      "test -f dist/index.html && "
+                      """test -z "$(find dist -name '*-preview.html' -o -name 'showcase.html')" """
+                  ).strip()
+              }
+
+              call("create-app", "--tags", "Project=Kushal",
+                   "--web", json.dumps({"BuildConfig": build}),
+                   "--default-environments-configuration", json.dumps(configs))
+
+          app = call("get-app")
+
+          if not app or app.get("SourceConfig") or app.get("Backend") is not None:
+              raise SystemExit("App unavailable, Git connected, or backend configured.")
+
+          build = app["Web"]["BuildConfig"]
+
+          if (build.get("RootDirectory"), build.get("OutputDirectory")) != ("frontend", "dist"):
+              raise SystemExit("Unexpected frontend paths.")
+
+          for name, arn in roles.items():
+              env = call("get-environment", "--environment-name", name)
+              if (env["EnvironmentRoleArn"] != arn or
+                  env["EnvironmentRolePermissionMode"] != "SCOPED" or
+                  env.get("SourceConfig")):
+                  raise SystemExit(f"Check {name} role, permission mode or Git source.")
+
+          if call("list-deployments-for-app")["Deployments"] != []:
+              raise SystemExit("Unexpected deployment history.")
+
+          print("Verified kushal in Mumbai. No Git connection, backend or deployments.")
